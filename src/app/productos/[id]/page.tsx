@@ -30,7 +30,7 @@ export default function ProductPage({ params }: PageProps<"/productos/[id]">) {
 async function ProductDetail({ params }: { params: PageProps<"/productos/[id]">["params"] }) {
   await requireAdmin();
   const id = Number((await params).id);
-  if (!Number.isInteger(id)) notFound();
+  if (!Number.isInteger(id) || id <= 0 || id > 2_147_483_647) notFound();
 
   const [product, categories] = await Promise.all([
     prisma.product.findUnique({

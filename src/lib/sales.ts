@@ -30,7 +30,7 @@ export function parseSalesFilters(params: Params, user: SessionUser): SalesFilte
     to,
     desde,
     hasta,
-    userId: user.role === "ADMIN" ? (Number.isInteger(vendedor) && vendedor > 0 ? vendedor : undefined) : user.id,
+    userId: user.role === "ADMIN" ? (Number.isInteger(vendedor) && vendedor > 0 && vendedor < 2_147_483_647 ? vendedor : undefined) : user.id,
     payment: pago === "EFECTIVO" || pago === "TARJETA" || pago === "TRANSFERENCIA" ? pago : undefined,
     includeVoided: one(params.anuladas) !== "no",
   };

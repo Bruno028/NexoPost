@@ -32,6 +32,7 @@ async function Terminal() {
   return (
     <PosTerminal
       seller={user.name}
+      canCreateProducts={user.role === "ADMIN"}
       today={{ count: today.count, total: Number(today.total) }}
       categories={categories}
       products={products.map((p) => ({

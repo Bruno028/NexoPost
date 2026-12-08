@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { Package, Search } from "lucide-react";
+import { Barcode, Package, Search } from "lucide-react";
 import type { Prisma } from "@/generated/prisma/client";
 import { requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -26,6 +26,7 @@ async function Products({ searchParams }: { searchParams: PageProps<"/productos"
   const sp = await searchParams;
   const query = typeof sp.q === "string" ? sp.q.trim() : "";
   const filter: FilterKey = typeof sp.filtro === "string" && sp.filtro in FILTERS ? (sp.filtro as FilterKey) : "todos";
+  const newCode = isAdmin && typeof sp.nuevo === "string" ? sp.nuevo.trim().slice(0, 64) : undefined;
   const categoryId = typeof sp.cat === "string" && /^\d+$/.test(sp.cat) ? Number(sp.cat) : undefined;
 
   const where: Prisma.ProductWhereInput = {
@@ -60,12 +61,18 @@ async function Products({ searchParams }: { searchParams: PageProps<"/productos"
       <PageHeader
         title="Productos"
         subtitle={isAdmin ? "Precios, costos y existencias" : "Consulta precios y existencias"}
+        actions={isAdmin ? <Link href="/productos/etiquetas" className="btn-ghost"><Barcode size={15} /> Etiquetas</Link> : undefined}
       />
 
       {isAdmin && (
-        <details className="card" open={products.length === 0 && !query && filter === "todos" && !categoryId}>
+        <details className="card" open={!!newCode || (products.length === 0 && !query && filter === "todos" && !categoryId)}>
           <summary className="cursor-pointer font-semibold text-brand-700">+ Añadir producto</summary>
-          <div className="mt-4"><ProductForm categories={categories} /></div>
+          {newCode && (
+            <p className="mt-3 rounded-xl bg-brand-50 px-3 py-2 text-sm text-brand-800">
+              Código <strong className="font-mono">{newCode}</strong> leído en la caja: completa los datos para registrarlo.
+            </p>
+          )}
+          <div className="mt-4"><ProductForm categories={categories} defaultSku={newCode} /></div>
         </details>
       )}
 

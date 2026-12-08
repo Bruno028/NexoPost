@@ -42,7 +42,9 @@ export async function GET(request: NextRequest) {
   ]);
   // Separador ";" y BOM para que Excel en español lo abra bien con tildes.
   const esc = (v: unknown) => {
-    const s = String(v);
+    let s = String(v);
+    // Evita que Excel ejecute fórmulas escondidas en un nombre de producto (=, +, -, @).
+    if (typeof v === "string" && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
     return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const csv = "﻿" + [header, ...rows].map((r) => r.map(esc).join(";")).join("\r\n");
@@ -51,6 +53,7 @@ export async function GET(request: NextRequest) {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": `attachment; filename="${name}"`,
+      "Cache-Control": "private, no-store",
     },
   });
 }

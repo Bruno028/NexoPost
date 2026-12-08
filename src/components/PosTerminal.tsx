@@ -3,10 +3,12 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import {
-  ArrowLeftRight, Banknote, CheckCircle2, CreditCard, Minus, PackageX, Plus, Printer, Search, ShoppingCart, Trash2, X,
+  ArrowLeftRight, Banknote, Camera, CheckCircle2, CreditCard, Minus, PackageX, Plus, Printer, ScanLine, Search, ShoppingCart, Trash2, X,
 } from "lucide-react";
 import { createSale } from "@/lib/actions";
 import { formatMoney, PRICE_STEP } from "@/lib/format";
+import { BarcodeScanner, type ScanResult } from "@/components/BarcodeScanner";
+import { useHasCamera, useIsTouch } from "@/lib/useDevice";
 
 type Product = { id: number; sku: string; name: string; price: number; stock: number; low: boolean; categoryId: number | null };
 type Line = { product: Product; quantity: number };
@@ -18,6 +20,8 @@ const PAYMENTS: { key: Payment; label: string; Icon: typeof Banknote }[] = [
   { key: "TARJETA", label: "Tarjeta", Icon: CreditCard },
   { key: "TRANSFERENCIA", label: "Transferencia", Icon: ArrowLeftRight },
 ];
+
+const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 
 // Montos sugeridos para cobrar en efectivo: exacto y redondeos a billetes comunes.
 function cashSuggestions(total: number) {
@@ -32,8 +36,10 @@ export function PosTerminal({
   products,
   categories,
   seller,
+  canCreateProducts = false,
   today: initialToday,
 }: {
+  canCreateProducts?: boolean;
   products: Product[];
   categories: { id: number; name: string }[];
   seller: string;
@@ -49,15 +55,23 @@ export function PosTerminal({
   const [today, setToday] = useState(initialToday);
   const [pending, startTransition] = useTransition();
   const searchRef = useRef<HTMLInputElement>(null);
+  const [scanning, setScanning] = useState(false);
+  const [unknownCode, setUnknownCode] = useState<string | null>(null);
+  // Celular/tablet: pantalla táctil y cámara → se ofrece el escáner y no se abre el teclado solo.
+  const isTouch = useIsTouch();
+  const hasCamera = useHasCamera();
+  useEffect(() => {
+    if (!window.matchMedia("(pointer: coarse)").matches) searchRef.current?.focus();
+  }, []);
 
+  // Búsqueda sin importar mayúsculas ni tildes ("cafe" encuentra "Café"), por varias palabras.
+  const index = useMemo(() => products.map((p) => `${fold(p.name)} ${p.sku.toLowerCase()}`), [products]);
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const words = fold(query).split(/\s+/).filter(Boolean);
     return products.filter(
-      (p) =>
-        (category === "all" || p.categoryId === category) &&
-        (!q || p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q)),
+      (p, i) => (category === "all" || p.categoryId === category) && words.every((w) => index[i].includes(w)),
     );
-  }, [query, category, products]);
+  }, [query, category, products, index]);
 
   const inCart = (id: number) => cart.find((l) => l.product.id === id)?.quantity ?? 0;
   const total = cart.reduce((sum, l) => sum + l.product.price * l.quantity, 0);
@@ -78,6 +92,21 @@ export function PosTerminal({
     });
   }
 
+  const findByCode = (code: string) => products.find((p) => p.sku.toLowerCase() === code.trim().toLowerCase());
+
+  // Lectura con la cámara: agrega el producto y devuelve el mensaje para el escáner.
+  function onScan(code: string): ScanResult {
+    const p = findByCode(code);
+    if (!p) {
+      setUnknownCode(code);
+      return { ok: false, message: canCreateProducts ? "No registrado · puedes crearlo al cerrar" : "Código no registrado" };
+    }
+    if (p.stock - inCart(p.id) <= 0) return { ok: false, message: `${p.name}: sin stock disponible` };
+    add(p);
+    setUnknownCode(null);
+    return { ok: true, message: `${p.name} · ${formatMoney(p.price)}` };
+  }
+
   function setQty(id: number, quantity: number) {
     setCart((prev) =>
       prev
@@ -89,11 +118,15 @@ export function PosTerminal({
   // Lector de código de barras: escanea (escribe el código + Enter) y se agrega el producto exacto.
   function onSearchKey(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key !== "Enter") return;
-    const code = query.trim().toLowerCase();
-    const exact = products.find((p) => p.sku.toLowerCase() === code);
+    const exact = findByCode(query);
     const target = exact ?? (filtered.length === 1 ? filtered[0] : undefined);
     if (target) {
       add(target);
+      setQuery("");
+      setUnknownCode(null);
+    } else if (/^\d{6,}$/.test(query.trim())) {
+      // Parece un código de barras leído con lector USB pero no está cargado.
+      setUnknownCode(query.trim());
       setQuery("");
     }
   }
@@ -103,6 +136,7 @@ export function PosTerminal({
     startTransition(async () => {
       const result = await createSale({
         paymentMethod: payment,
+        cashReceived: payment === "EFECTIVO" && received ? receivedNum : null,
         items: cart.map((l) => ({ productId: l.product.id, quantity: l.quantity })),
       });
       if (result.error || !result.saleId) {
@@ -121,7 +155,7 @@ export function PosTerminal({
   function newSale() {
     setDone(null);
     setError(null);
-    setTimeout(() => searchRef.current?.focus(), 0);
+    if (!isTouch) setTimeout(() => searchRef.current?.focus(), 0);
   }
 
   // Atajos: "/" busca, Ctrl+Enter cobra, Esc cierra el aviso de venta.
@@ -161,18 +195,56 @@ export function PosTerminal({
       <div className="grid gap-5 lg:grid-cols-[1fr_400px]">
         {/* Productos */}
         <section className="card min-w-0 p-4">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-            <input
-              ref={searchRef}
-              autoFocus
-              className="input py-3 pl-10 text-base"
-              placeholder="Buscar producto o escanear código…  ( / )"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={onSearchKey}
-            />
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+              <input
+                ref={searchRef}
+                className="input py-3 pl-10 text-base"
+                placeholder={isTouch ? "Buscar producto…" : "Buscar producto o escanear código…  ( / )"}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={onSearchKey}
+                enterKeyHint="search"
+              />
+            </div>
+            {hasCamera && (
+              <button
+                type="button"
+                onClick={() => setScanning(true)}
+                className={`btn shrink-0 ${isTouch ? "px-4" : "btn-ghost"}`}
+                title="Escanear con la cámara"
+                aria-label="Escanear código de barras con la cámara"
+              >
+                <ScanLine size={20} />
+                <span className={isTouch ? "" : "hidden xl:inline"}>Escanear</span>
+              </button>
+            )}
           </div>
+
+          {isTouch && hasCamera && cart.length === 0 && !query && (
+            <button
+              type="button"
+              onClick={() => setScanning(true)}
+              className="mt-3 flex w-full items-center gap-3 rounded-xl border-2 border-dashed border-brand-300 bg-brand-50 px-4 py-3 text-left text-brand-800 active:scale-[.99]"
+            >
+              <Camera size={26} className="shrink-0" />
+              <span>
+                <span className="block font-semibold">Escanear con la cámara</span>
+                <span className="text-xs text-brand-700/80">Apunta a los códigos de barras y se agregan solos al ticket</span>
+              </span>
+            </button>
+          )}
+
+          {unknownCode && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              <span>El código <strong className="font-mono">{unknownCode}</strong> no está registrado.</span>
+              {canCreateProducts && (
+                <Link href={`/productos?nuevo=${encodeURIComponent(unknownCode)}`} className="font-semibold underline">Crear producto</Link>
+              )}
+              <button className="ml-auto text-amber-700" onClick={() => setUnknownCode(null)} aria-label="Cerrar aviso"><X size={16} /></button>
+            </div>
+          )}
 
           <div className="-mx-1 mt-3 flex gap-2 overflow-x-auto px-1 pb-1">
             <button className={`chip ${category === "all" ? "chip-active" : ""}`} onClick={() => setCategory("all")}>
@@ -366,7 +438,7 @@ export function PosTerminal({
               </div>
             )}
             <div className="mt-6 grid grid-cols-2 gap-2">
-              <Link href={`/ventas/${done.saleId}/ticket`} target="_blank" className="btn-ghost py-2.5">
+              <Link href={`/ventas/${done.saleId}/ticket?imprimir=1`} target="_blank" className="btn-ghost py-2.5">
                 <Printer size={16} /> Imprimir
               </Link>
               <button className="btn py-2.5" onClick={newSale} autoFocus>
@@ -377,6 +449,7 @@ export function PosTerminal({
           </div>
         </div>
       )}
+      {scanning && <BarcodeScanner onCode={onScan} onClose={() => setScanning(false)} title="Escanear productos" />}
     </div>
   );
 }

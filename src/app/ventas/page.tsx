@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Download, Printer, Receipt } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
-import { formatDate, formatMoney, PAYMENT_LABELS, PERIODS } from "@/lib/format";
+import { formatDate, formatMoney, PAYMENT_LABELS, PERIODS, plural } from "@/lib/format";
 import { filtersToQuery, getSales, getSalesSummary, parseSalesFilters } from "@/lib/sales";
 import { SalesFilters } from "@/components/SalesFilters";
 import { VoidSaleForm } from "@/components/VoidSaleForm";
@@ -71,7 +71,7 @@ async function Sales({ searchParams }: { searchParams: PageProps<"/ventas">["sea
                 <div key={m} className={`rounded-xl p-3 ${m === "EFECTIVO" ? "bg-emerald-50" : "bg-slate-50"}`}>
                   <div className="text-xs text-slate-500">{PAYMENT_LABELS[m]}</div>
                   <div className="mt-1 text-lg font-bold">{formatMoney(p?.total ?? 0)}</div>
-                  <div className="text-xs text-slate-500">{p?.count ?? 0} tickets</div>
+                  <div className="text-xs text-slate-500">{plural(p?.count ?? 0, "ticket", "tickets")}</div>
                 </div>
               );
             })}

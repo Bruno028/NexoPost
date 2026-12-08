@@ -3,6 +3,7 @@ import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { deleteCategory } from "@/lib/actions";
 import { CategoryForm } from "@/components/CategoryForm";
+import { ConfirmButton } from "@/components/ConfirmButton";
 import { Loading } from "@/components/Loading";
 
 export default function CategoriesPage() {
@@ -35,7 +36,13 @@ async function CategoryList() {
               <td>{c._count.products}</td>
               <td className="text-right">
                 <form action={deleteCategory.bind(null, c.id)}>
-                  <button className="btn-ghost text-red-600" title="Los productos quedarán sin categoría">Eliminar</button>
+                  <ConfirmButton
+                    className="btn-ghost text-red-600"
+                    title="Los productos quedarán sin categoría"
+                    message={`¿Eliminar la categoría "${c.name}"? Sus ${c._count.products} productos quedarán sin categoría.`}
+                  >
+                    Eliminar
+                  </ConfirmButton>
                 </form>
               </td>
             </tr>

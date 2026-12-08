@@ -111,3 +111,6 @@ export function resolvePeriod(period: string | undefined, desde?: string, hasta?
       return { key: "hoy" as PeriodKey, from: today, to: addLocalDays(today, 1) };
   }
 }
+
+// "1 ticket", "3 tickets"
+export const plural = (n: number, one: string, many: string) => `${formatNumber(n)} ${n === 1 ? one : many}`;

@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { createUser, resetPassword, type FormState } from "@/lib/actions";
+import { changeOwnPassword, createUser, resetPassword, type FormState } from "@/lib/actions";
 import { FormMessage } from "@/components/FormMessage";
 
 export function CreateUserForm() {
@@ -18,7 +18,7 @@ export function CreateUserForm() {
       </div>
       <div>
         <label className="label">Contraseña</label>
-        <input name="password" type="text" className="input" placeholder="mínimo 6 caracteres" required />
+        <input name="password" type="text" className="input" placeholder="mínimo 8 caracteres" minLength={8} autoComplete="off" required />
       </div>
       <div>
         <label className="label">Rol</label>
@@ -38,10 +38,35 @@ export function CreateUserForm() {
 export function ResetPasswordForm({ userId }: { userId: number }) {
   const [state, formAction, pending] = useActionState<FormState, FormData>(resetPassword.bind(null, userId), {});
   return (
-    <form action={formAction} key={state.ok} className="flex flex-wrap items-center gap-2">
-      <input name="password" type="text" className="input w-40 py-1" placeholder="Nueva contraseña" required />
+    <form action={formAction} key={state.ok} className="flex items-center gap-2">
+      <input name="password" type="text" className="input w-36 py-1" placeholder="Nueva (mín. 8)" minLength={8} autoComplete="off" required />
       <button className="btn-ghost" disabled={pending}>Cambiar</button>
       <FormMessage state={state} />
+    </form>
+  );
+}
+
+export function ChangeOwnPasswordForm() {
+  const [state, formAction, pending] = useActionState<FormState, FormData>(changeOwnPassword, {});
+  return (
+    <form action={formAction} key={state.ok} className="grid max-w-sm gap-3">
+      <div>
+        <label className="label" htmlFor="current">Contraseña actual</label>
+        <input id="current" name="current" type="password" className="input" autoComplete="current-password" required />
+      </div>
+      <div>
+        <label className="label" htmlFor="password">Nueva contraseña</label>
+        <input id="password" name="password" type="password" className="input" autoComplete="new-password" minLength={8} required />
+        <p className="mt-1 text-xs text-slate-500">Mínimo 8 caracteres. Mejor una frase fácil de recordar, ej.: “mate-frio-en-la-caja”.</p>
+      </div>
+      <div>
+        <label className="label" htmlFor="repeat">Repite la nueva contraseña</label>
+        <input id="repeat" name="repeat" type="password" className="input" autoComplete="new-password" minLength={8} required />
+      </div>
+      <div className="flex items-center gap-3">
+        <button className="btn" disabled={pending}>{pending ? "Guardando…" : "Cambiar contraseña"}</button>
+        <FormMessage state={state} />
+      </div>
     </form>
   );
 }

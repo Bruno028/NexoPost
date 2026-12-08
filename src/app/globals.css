@@ -43,3 +43,15 @@ body {
   nav, .no-print { display: none !important; }
   main { padding: 0 !important; }
 }
+
+/* Borde dentado inferior del comprobante */
+.ticket-edge {
+  background: radial-gradient(circle at 6px 0, transparent 5.5px, #fff 6px) repeat-x;
+  background-size: 12px 8px;
+  transform: scaleY(-1);
+}
+
+/* Línea animada del escáner de códigos */
+.scan-line { top: 10%; animation: scan-move 1.8s ease-in-out infinite alternate; }
+@keyframes scan-move { from { top: 10%; } to { top: 88%; } }
+@media (prefers-reduced-motion: reduce) { .scan-line { animation: none; top: 50%; } }

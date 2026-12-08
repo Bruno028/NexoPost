@@ -46,6 +46,7 @@ enum SaleStatus {
 
 model Sale {
   id            Int           @id @default(autoincrement())
+  cashReceived  Decimal?      @db.Decimal(12, 2) // efectivo entregado por el cliente (para el vuelto)
   total         Decimal       @db.Decimal(12, 2)
   paymentMethod PaymentMethod @default(EFECTIVO)
   status        SaleStatus    @default(COMPLETADA)
@@ -105,6 +106,22 @@ model User {
   passwordHash String
   role         Role     @default(EMPLEADO)
   active       Boolean  @default(true)
+  // Seguridad: bloqueo por intentos fallidos y versión de sesión (al subirla se cierran todas sus sesiones)
+  failedLogins   Int       @default(0)
+  lockedUntil    DateTime?
+  sessionVersion Int       @default(0)
+  lastLoginAt    DateTime?
   sales        Sale[]
   createdAt    DateTime @default(now())
+}
+
+// Datos del comercio que salen en el comprobante (una sola fila, id = 1).
+model Business {
+  id        Int      @id @default(1)
+  name      String   @default("Mi comercio")
+  ruc       String?
+  address   String?
+  phone     String?
+  footer    String?  @default("¡Gracias por su compra!")
+  updatedAt DateTime @updatedAt
 }

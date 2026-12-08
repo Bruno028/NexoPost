@@ -1,5 +1,17 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { LoginForm } from "@/components/LoginForm";
+import { redirect } from "next/navigation";
+import { LoginNotice } from "@/components/LoginNotice";
+import { readSession } from "@/lib/session";
+import { sessionStillValid } from "@/lib/auth";
+
+// Si ya hay una sesión válida, directo a la pantalla de trabajo.
+async function RedirectIfLoggedIn() {
+  const s = await readSession();
+  if (s && (await sessionStillValid(s))) redirect(s.role === "ADMIN" ? "/" : "/ventas/nueva");
+  return null;
+}
 
 export const metadata: Metadata = { title: "Iniciar sesión · NexoPost" };
 
@@ -13,6 +25,10 @@ export default function LoginPage() {
           </div>
           <p className="mt-1 text-sm text-slate-500">Inventario y ventas</p>
         </div>
+        <Suspense>
+          <RedirectIfLoggedIn />
+          <LoginNotice />
+        </Suspense>
         <LoginForm />
       </div>
     </div>

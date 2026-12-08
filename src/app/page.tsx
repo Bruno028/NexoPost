@@ -3,7 +3,7 @@ import Link from "next/link";
 import { AlertTriangle, Boxes, Coins, Receipt, TrendingUp } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth";
-import { addLocalDays, dayAndMonthStart, formatDate, formatDay, formatMoney, PAYMENT_LABELS, TIME_ZONE } from "@/lib/format";
+import { addLocalDays, dayAndMonthStart, formatDate, formatDay, formatMoney, PAYMENT_LABELS, plural, TIME_ZONE } from "@/lib/format";
 import { DailySalesChart, PaymentMix, RankingBars } from "@/components/charts";
 import { PageHeader, Stat } from "@/components/ui";
 import { Loading } from "@/components/Loading";
@@ -97,7 +97,7 @@ async function Dashboard() {
         <div className="card bg-gradient-to-br from-brand-900 to-brand-700 text-white lg:row-span-2">
           <div className="text-xs font-medium uppercase tracking-wide text-white/70">Ventas de hoy</div>
           <div className="mt-3 text-5xl font-bold">{formatMoney(todayTotal)}</div>
-          <div className="mt-2 text-sm text-white/80">{d.today_count} tickets</div>
+          <div className="mt-2 text-sm text-white/80">{plural(d.today_count, "ticket", "tickets")}</div>
           <div className="mt-6 rounded-xl bg-white/10 px-3 py-2 text-sm">
             Ayer: <strong>{formatMoney(yesterdayTotal)}</strong>
             {diff !== null && (
@@ -111,7 +111,7 @@ async function Dashboard() {
             Ver ventas y cierre de caja de hoy →
           </Link>
         </div>
-        <Stat label="Ventas del mes" icon={<Receipt size={18} />} value={formatMoney(monthTotal)} sub={`${d.month_count} tickets`} />
+        <Stat label="Ventas del mes" icon={<Receipt size={18} />} value={formatMoney(monthTotal)} sub={plural(d.month_count, "ticket", "tickets")} />
         <Stat
           label="Ganancia del mes"
           icon={<TrendingUp size={18} />}
@@ -138,7 +138,7 @@ async function Dashboard() {
       <div className="grid gap-6 lg:grid-cols-3">
         <section className="card">
           <h2 className="mb-4 font-semibold">Vendedores del mes</h2>
-          <RankingBars unit="money" rows={d.sellers.map((s) => ({ label: s.name, value: Number(s.total), sub: `${s.count} tickets` }))} />
+          <RankingBars unit="money" rows={d.sellers.map((s) => ({ label: s.name, value: Number(s.total), sub: plural(s.count, "ticket", "tickets") }))} />
         </section>
         <section className="card">
           <h2 className="mb-4 font-semibold">Más vendidos del mes</h2>

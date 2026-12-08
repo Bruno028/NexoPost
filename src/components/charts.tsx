@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { formatMoney, formatMoneyShort } from "@/lib/format";
+import { formatMoney, formatMoneyShort, plural } from "@/lib/format";
 
 // Barra con el extremo de datos redondeado (4px) y la base recta.
 function barPath(x: number, y: number, w: number, h: number) {
@@ -68,7 +68,7 @@ export function DailySalesChart({ data }: { data: DayPoint[] }) {
                   onFocus={() => setHover(i)}
                   onBlur={() => setHover(null)}
                   tabIndex={0}
-                  aria-label={`${d.label}: ${formatMoney(d.total)}, ${d.count} ventas`}
+                  aria-label={`${d.label}: ${formatMoney(d.total)}, ${plural(d.count, "venta", "ventas")}`}
                 />
               </g>
             );
@@ -81,7 +81,7 @@ export function DailySalesChart({ data }: { data: DayPoint[] }) {
           >
             <div className="font-medium text-slate-500">{h.label}</div>
             <div className="text-sm font-bold text-slate-900">{formatMoney(h.total)}</div>
-            <div className="text-slate-500">{h.count} ventas</div>
+            <div className="text-slate-500">{plural(h.count, "venta", "ventas")}</div>
           </div>
         )}
       </div>
@@ -133,7 +133,7 @@ export function PaymentMix({ parts }: { parts: { label: string; total: number; c
             <span className="h-2.5 w-2.5 rounded-sm" style={{ background: PAY_COLORS[i] }} />
             <span className="text-slate-700">{p.label}</span>
             <span className="ml-auto font-medium tabular-nums">{formatMoney(p.total)}</span>
-            <span className="w-16 text-right text-xs text-slate-500 tabular-nums">{p.count} tickets</span>
+            <span className="w-16 text-right text-xs text-slate-500 tabular-nums">{plural(p.count, "ticket", "tickets")}</span>
           </li>
         ))}
       </ul>

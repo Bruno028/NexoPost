@@ -19,6 +19,16 @@ function isUniqueError(e: unknown) {
   return typeof e === "object" && e !== null && "code" in e && e.code === "P2002";
 }
 
+// Para acciones de un solo botón (sin mensaje): si la sesión ya no vale, al login.
+async function adminOrLogin() {
+  try {
+    return await actionUser("ADMIN");
+  } catch (e) {
+    if (e instanceof AuthError) redirect("/login?motivo=sesion");
+    throw e;
+  }
+}
+
 // Convierte los errores de permisos en un mensaje para el formulario.
 async function guarded(fn: () => Promise<FormState>): Promise<FormState> {
   try {
@@ -31,16 +41,44 @@ async function guarded(fn: () => Promise<FormState>): Promise<FormState> {
 
 /* ---------- Sesión ---------- */
 
+const MAX_FAILED = 5; // intentos fallidos seguidos antes de bloquear
+const LOCK_MINUTES = 15;
+// Hash de relleno: si el usuario no existe igual se hace el cálculo, así no se puede adivinar
+// qué usuarios existen midiendo el tiempo de respuesta.
+let dummyHash: Promise<string> | undefined;
+
 export async function login(_: FormState, formData: FormData): Promise<FormState> {
-  const username = String(formData.get("username") ?? "").trim().toLowerCase();
-  const password = String(formData.get("password") ?? "");
+  const username = String(formData.get("username") ?? "").trim().toLowerCase().slice(0, 60);
+  const password = String(formData.get("password") ?? "").slice(0, 200);
   if (!username || !password) return { error: "Escribe tu usuario y contraseña" };
 
   const user = await prisma.user.findUnique({ where: { username } });
-  const valid = user?.active && (await verifyPassword(password, user.passwordHash));
-  if (!user || !valid) return { error: "Usuario o contraseña incorrectos" };
+  if (!user) {
+    await verifyPassword(password, await (dummyHash ??= hashPassword("nexopost-relleno")));
+    return { error: "Usuario o contraseña incorrectos" };
+  }
+  if (user.lockedUntil && user.lockedUntil > new Date()) {
+    const min = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60000);
+    return { error: `Demasiados intentos fallidos. Espera ${min} min o pide al dueño que cambie tu contraseña.` };
+  }
+  const valid = await verifyPassword(password, user.passwordHash);
+  if (!valid || !user.active) {
+    if (!valid) {
+      // Suma el fallo y bloquea al llegar al límite, todo en una sentencia.
+      const [r] = await prisma.$queryRaw<{ failed: number }[]>`
+        UPDATE "User" SET
+          "failedLogins" = CASE WHEN "failedLogins" + 1 >= ${MAX_FAILED} THEN 0 ELSE "failedLogins" + 1 END,
+          "lockedUntil" = CASE WHEN "failedLogins" + 1 >= ${MAX_FAILED} THEN now() + make_interval(mins => ${LOCK_MINUTES}) ELSE NULL END
+        WHERE id = ${user.id} RETURNING "failedLogins" AS failed`;
+      const left = MAX_FAILED - (r?.failed ?? 0);
+      if (r && r.failed === 0) return { error: `Demasiados intentos fallidos. Usuario bloqueado ${LOCK_MINUTES} min.` };
+      if (left <= 2) return { error: `Usuario o contraseña incorrectos. ${left === 1 ? "Te queda 1 intento" : `Te quedan ${left} intentos`}.` };
+    }
+    return { error: "Usuario o contraseña incorrectos" };
+  }
 
-  await createSession({ id: user.id, name: user.name, username: user.username, role: user.role });
+  await prisma.user.update({ where: { id: user.id }, data: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
+  await createSession({ id: user.id, name: user.name, username: user.username, role: user.role, sv: user.sessionVersion });
   redirect(user.role === "ADMIN" ? "/" : "/ventas/nueva");
 }
 
@@ -105,7 +143,7 @@ export async function updateProduct(id: number, _: FormState, formData: FormData
 }
 
 export async function toggleProductActive(id: number) {
-  await actionUser("ADMIN");
+  await adminOrLogin();
   await prisma.$executeRaw`UPDATE "Product" SET active = NOT active, "updatedAt" = now() WHERE id = ${id}`;
   refreshAll();
 }
@@ -168,8 +206,8 @@ export async function createCategory(_: FormState, formData: FormData): Promise<
 }
 
 export async function deleteCategory(id: number) {
-  await actionUser("ADMIN");
-  await prisma.category.delete({ where: { id } });
+  await adminOrLogin();
+  await prisma.category.deleteMany({ where: { id } });
   refreshAll();
 }
 
@@ -180,10 +218,12 @@ const saleSchema = z.object({
   items: z
     .array(z.object({ productId: z.number().int(), quantity: z.number().int().positive() }))
     .min(1, "El carrito está vacío"),
+  cashReceived: z.number().nonnegative().max(1e11).nullish(),
 });
 
 export async function createSale(input: {
   paymentMethod: PaymentMethod;
+  cashReceived?: number | null;
   items: { productId: number; quantity: number }[];
 }): Promise<{ error?: string; saleId?: number; total?: number }> {
   let user;
@@ -201,6 +241,7 @@ export async function createSale(input: {
   for (const i of parsed.data.items) qty.set(i.productId, (qty.get(i.productId) ?? 0) + i.quantity);
   const ids = [...qty.keys()];
   const quantities = ids.map((id) => qty.get(id)!);
+  const received = parsed.data.paymentMethod === "EFECTIVO" ? (parsed.data.cashReceived ?? null) : null;
 
   // Toda la venta en UNA sentencia SQL (un solo viaje a la base de datos) y atómica:
   // si algún producto no tiene stock, la sentencia falla a propósito y no se guarda nada.
@@ -216,8 +257,10 @@ export async function createSale(input: {
         RETURNING p.id, p.price, p.cost, i.qty
       ),
       sale AS (
-        INSERT INTO "Sale" (total, "paymentMethod", "userId")
-        SELECT COALESCE(SUM(price * qty), 0), ${parsed.data.paymentMethod}::text::"PaymentMethod", ${user.id}::int FROM upd
+        INSERT INTO "Sale" (total, "cashReceived", "paymentMethod", "userId")
+        SELECT COALESCE(SUM(price * qty), 0),
+               CASE WHEN ${received}::numeric >= COALESCE(SUM(price * qty), 0) THEN ${received}::numeric END,
+               ${parsed.data.paymentMethod}::text::"PaymentMethod", ${user.id}::int FROM upd
         RETURNING id, total
       ),
       items AS (
@@ -287,7 +330,7 @@ const userSchema = z.object({
     .trim()
     .toLowerCase()
     .regex(/^[a-z0-9._-]{3,30}$/, "Usuario: 3 a 30 letras, números, punto o guion, sin espacios"),
-  password: z.string().min(6, "La contraseña debe tener al menos 6 caracteres"),
+  password: z.string().min(8, "La contraseña debe tener al menos 8 caracteres").max(200),
   role: z.enum(["ADMIN", "EMPLEADO"]),
 });
 
@@ -309,18 +352,86 @@ export async function createUser(_: FormState, formData: FormData): Promise<Form
 }
 
 export async function toggleUserActive(id: number) {
-  const me = await actionUser("ADMIN");
-  if (me.id === id) throw new AuthError("No puedes desactivarte a ti mismo.");
-  await prisma.$executeRaw`UPDATE "User" SET active = NOT active WHERE id = ${id}`;
+  const me = await adminOrLogin();
+  if (me.id === id) return;
+  // Al desactivar también se cierran sus sesiones abiertas.
+  await prisma.$executeRaw`UPDATE "User" SET active = NOT active, "sessionVersion" = "sessionVersion" + 1 WHERE id = ${id}`;
   refreshAll();
 }
 
+// Cambiar la contraseña de otro usuario: lo desbloquea y cierra todas sus sesiones.
 export async function resetPassword(id: number, _: FormState, formData: FormData): Promise<FormState> {
   return guarded(async () => {
-    await actionUser("ADMIN");
+    const me = await actionUser("ADMIN");
     const password = String(formData.get("password") ?? "");
-    if (password.length < 6) return { error: "Mínimo 6 caracteres" };
-    await prisma.user.update({ where: { id }, data: { passwordHash: await hashPassword(password) } });
-    return { ok: "Contraseña cambiada" };
+    if (password.length < 8) return { error: "Mínimo 8 caracteres" };
+    if (password.length > 200) return { error: "Demasiado larga" };
+    await prisma.user.update({
+      where: { id },
+      data: { passwordHash: await hashPassword(password), failedLogins: 0, lockedUntil: null, sessionVersion: { increment: 1 } },
+    });
+    if (id === me.id) {
+      await destroySession();
+      redirect("/login?motivo=clave");
+    }
+    refreshAll();
+    return { ok: "Contraseña cambiada. Sus sesiones abiertas se cerraron." };
+  });
+}
+
+// Cerrar las sesiones de un usuario en todos los dispositivos (ej.: perdió el celular).
+export async function closeUserSessions(id: number) {
+  const me = await adminOrLogin();
+  await prisma.user.update({ where: { id }, data: { sessionVersion: { increment: 1 } } });
+  if (id === me.id) {
+    await destroySession();
+    redirect("/login");
+  }
+  refreshAll();
+}
+
+/* ---------- Datos del comercio (solo dueño) ---------- */
+
+const businessSchema = z.object({
+  name: z.string().trim().min(1, "El nombre del comercio es obligatorio").max(80),
+  ruc: z.string().trim().max(30).optional(),
+  address: z.string().trim().max(120).optional(),
+  phone: z.string().trim().max(40).optional(),
+  footer: z.string().trim().max(160).optional(),
+});
+
+export async function saveBusiness(_: FormState, formData: FormData): Promise<FormState> {
+  return guarded(async () => {
+    await actionUser("ADMIN");
+    const parsed = businessSchema.safeParse(Object.fromEntries(formData));
+    if (!parsed.success) return { error: parsed.error.issues[0].message };
+    const d = { ...parsed.data, ruc: parsed.data.ruc || null, address: parsed.data.address || null, phone: parsed.data.phone || null, footer: parsed.data.footer || null };
+    await prisma.business.upsert({ where: { id: 1 }, create: { id: 1, ...d }, update: d });
+    refreshAll();
+    return { ok: "Datos del comercio guardados" };
+  });
+}
+
+/* ---------- Mi cuenta (cualquier usuario) ---------- */
+
+export async function changeOwnPassword(_: FormState, formData: FormData): Promise<FormState> {
+  return guarded(async () => {
+    const me = await actionUser();
+    const current = String(formData.get("current") ?? "");
+    const next = String(formData.get("password") ?? "");
+    const repeat = String(formData.get("repeat") ?? "");
+    if (next.length < 8) return { error: "La nueva contraseña debe tener al menos 8 caracteres" };
+    if (next.length > 200) return { error: "Demasiado larga" };
+    if (next !== repeat) return { error: "Las contraseñas nuevas no coinciden" };
+    if (next === current) return { error: "La nueva contraseña debe ser distinta de la actual" };
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: me.id } });
+    if (!(await verifyPassword(current, user.passwordHash))) return { error: "La contraseña actual no es correcta" };
+    // Sube la versión: se cierran las demás sesiones; esta se renueva para no echarte.
+    const updated = await prisma.user.update({
+      where: { id: me.id },
+      data: { passwordHash: await hashPassword(next), sessionVersion: { increment: 1 } },
+    });
+    await createSession({ ...me, sv: updated.sessionVersion });
+    return { ok: "Contraseña cambiada. Se cerró la sesión en los demás dispositivos." };
   });
 }
