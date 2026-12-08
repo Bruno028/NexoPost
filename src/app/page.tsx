@@ -1,69 +1,108 @@
-import Image from "next/image";
+import { Suspense } from "react";
+import Link from "next/link";
+import { connection } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { formatDate, formatMoney } from "@/lib/format";
+import { Loading } from "@/components/Loading";
 
-export default function Home() {
+export default function DashboardPage() {
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+    <div className="space-y-6">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold">Resumen</h1>
+        <Link href="/ventas/nueva" className="btn">
+          + Nueva venta
+        </Link>
+      </header>
+      <Suspense fallback={<Loading />}>
+        <Dashboard />
+      </Suspense>
     </div>
+  );
+}
+
+async function Dashboard() {
+  await connection();
+  const startOfDay = new Date();
+  startOfDay.setHours(0, 0, 0, 0);
+  const startOfMonth = new Date(startOfDay.getFullYear(), startOfDay.getMonth(), 1);
+
+  const [today, month, productCount, inventory, lowStock, recent] = await Promise.all([
+    prisma.sale.aggregate({ where: { createdAt: { gte: startOfDay } }, _sum: { total: true }, _count: true }),
+    prisma.sale.aggregate({ where: { createdAt: { gte: startOfMonth } }, _sum: { total: true }, _count: true }),
+    prisma.product.count({ where: { active: true } }),
+    prisma.$queryRaw<{ value: string | null }[]>`SELECT SUM("cost" * "stock")::text AS value FROM "Product" WHERE "active"`,
+    prisma.$queryRaw<{ id: number; name: string; stock: number; minStock: number }[]>`
+      SELECT id, name, stock, "minStock" FROM "Product"
+      WHERE active AND stock <= "minStock" ORDER BY stock ASC LIMIT 10`,
+    prisma.sale.findMany({ orderBy: { createdAt: "desc" }, take: 6, include: { _count: { select: { items: true } } } }),
+  ]);
+
+  const stats = [
+    { label: "Ventas de hoy", value: formatMoney(today._sum.total ?? 0), sub: `${today._count} tickets` },
+    { label: "Ventas del mes", value: formatMoney(month._sum.total ?? 0), sub: `${month._count} tickets` },
+    { label: "Productos activos", value: String(productCount), sub: `${lowStock.length} con stock bajo` },
+    { label: "Valor del inventario", value: formatMoney(inventory[0]?.value ?? 0), sub: "a precio de coste" },
+  ];
+
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {stats.map((s) => (
+          <div key={s.label} className="card">
+            <div className="text-xs font-medium uppercase tracking-wide text-slate-500">{s.label}</div>
+            <div className="mt-2 text-2xl font-bold tabular-nums">{s.value}</div>
+            <div className="mt-1 text-xs text-slate-500">{s.sub}</div>
+          </div>
+        ))}
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <section className="card">
+          <h2 className="mb-3 font-semibold">Stock bajo</h2>
+          {lowStock.length === 0 ? (
+            <p className="text-sm text-slate-500">Todo el inventario está por encima del mínimo.</p>
+          ) : (
+            <table className="table">
+              <thead>
+                <tr><th>Producto</th><th className="text-right">Stock</th><th className="text-right">Mínimo</th></tr>
+              </thead>
+              <tbody>
+                {lowStock.map((p) => (
+                  <tr key={p.id}>
+                    <td><Link href={`/productos/${p.id}`} className="text-brand-700 hover:underline">{p.name}</Link></td>
+                    <td className={`text-right tabular-nums ${p.stock === 0 ? "font-semibold text-red-600" : "text-amber-600"}`}>{p.stock}</td>
+                    <td className="text-right tabular-nums text-slate-500">{p.minStock}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+
+        <section className="card">
+          <h2 className="mb-3 font-semibold">Últimas ventas</h2>
+          {recent.length === 0 ? (
+            <p className="text-sm text-slate-500">Aún no hay ventas.</p>
+          ) : (
+            <table className="table">
+              <thead>
+                <tr><th>#</th><th>Fecha</th><th>Artículos</th><th className="text-right">Total</th></tr>
+              </thead>
+              <tbody>
+                {recent.map((s) => (
+                  <tr key={s.id}>
+                    <td>{s.id}</td>
+                    <td>{formatDate(s.createdAt)}</td>
+                    <td>{s._count.items}</td>
+                    <td className="text-right tabular-nums">{formatMoney(s.total)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      </div>
+    </>
   );
 }
