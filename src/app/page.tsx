@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { connection } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { formatDate, formatMoney } from "@/lib/format";
+import { dayAndMonthStart, formatDate, formatMoney } from "@/lib/format";
 import { Loading } from "@/components/Loading";
 
 export default function DashboardPage() {
@@ -23,9 +23,7 @@ export default function DashboardPage() {
 
 async function Dashboard() {
   await connection();
-  const startOfDay = new Date();
-  startOfDay.setHours(0, 0, 0, 0);
-  const startOfMonth = new Date(startOfDay.getFullYear(), startOfDay.getMonth(), 1);
+  const { startOfDay, startOfMonth } = dayAndMonthStart();
 
   const [today, month, productCount, inventory, lowStock, recent] = await Promise.all([
     prisma.sale.aggregate({ where: { createdAt: { gte: startOfDay } }, _sum: { total: true }, _count: true }),

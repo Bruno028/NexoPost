@@ -4,20 +4,25 @@ import { PrismaClient } from "../src/generated/prisma/client";
 
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
 
+// Precios en guaraníes (PYG).
 const data: Record<string, [string, string, number, number, number, number][]> = {
   Bebidas: [
-    ["7501", "Agua mineral 1,5 L", 0.9, 0.35, 48, 12],
-    ["7502", "Refresco cola 33 cl", 1.2, 0.5, 60, 24],
-    ["7503", "Zumo de naranja 1 L", 2.1, 1.1, 18, 6],
+    ["750101", "Agua mineral 1,5 L", 5000, 3000, 48, 12],
+    ["750102", "Gaseosa cola 2 L", 13000, 9000, 30, 12],
+    ["750104", "Cerveza lata 473 ml", 8000, 5500, 48, 24],
   ],
-  Alimentación: [
-    ["8401", "Pan de molde", 1.85, 0.9, 20, 5],
-    ["8402", "Arroz 1 kg", 1.4, 0.7, 30, 10],
-    ["8403", "Aceite de oliva 1 L", 8.95, 6.2, 4, 6],
+  "Yerba y café": [
+    ["770101", "Yerba mate 1 kg", 22000, 16000, 18, 8],
+    ["770103", "Café instantáneo 170 g", 28000, 20000, 3, 5],
+  ],
+  Almacén: [
+    ["840101", "Pan lactal", 12000, 8000, 16, 5],
+    ["840102", "Arroz 1 kg", 8500, 6000, 28, 10],
+    ["840103", "Aceite de soja 900 ml", 14000, 10500, 4, 6],
   ],
   Limpieza: [
-    ["9301", "Detergente 2 L", 5.5, 3.1, 12, 4],
-    ["9302", "Papel de cocina (2 rollos)", 2.3, 1.2, 0, 5],
+    ["930101", "Detergente 750 ml", 9000, 6000, 15, 5],
+    ["930103", "Papel de cocina (2 rollos)", 12000, 8000, 0, 5],
   ],
 };
 

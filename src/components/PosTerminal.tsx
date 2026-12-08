@@ -3,7 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { createSale } from "@/lib/actions";
-import { formatMoney } from "@/lib/format";
+import { formatMoney, PRICE_STEP } from "@/lib/format";
 
 type Product = { id: number; sku: string; name: string; price: number; stock: number; category: string | null };
 type Line = { product: Product; quantity: number };
@@ -154,7 +154,7 @@ export function PosTerminal({ products }: { products: Product[] }) {
           <div className="grid grid-cols-2 items-end gap-3">
             <div>
               <label className="label">Recibido</label>
-              <input type="number" step="0.01" className="input" value={received} onChange={(e) => setReceived(e.target.value)} />
+              <input type="number" step={PRICE_STEP} className="input" value={received} onChange={(e) => setReceived(e.target.value)} />
             </div>
             <div className="text-right text-sm">
               Cambio: <strong className="tabular-nums">{received && change >= 0 ? formatMoney(change) : "—"}</strong>

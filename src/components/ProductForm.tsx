@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import { createProduct, updateProduct, type FormState } from "@/lib/actions";
 import { FormMessage } from "@/components/FormMessage";
+import { PRICE_STEP } from "@/lib/format";
 
 type Product = {
   id: number;
@@ -36,11 +37,11 @@ export function ProductForm({
       </div>
       <div>
         <label className="label">Precio de venta</label>
-        <input name="price" type="number" step="0.01" min="0" className="input" defaultValue={product?.price} required />
+        <input name="price" type="number" step={PRICE_STEP} min="0" className="input" defaultValue={product?.price} required />
       </div>
       <div>
         <label className="label">Coste</label>
-        <input name="cost" type="number" step="0.01" min="0" className="input" defaultValue={product?.cost ?? 0} />
+        <input name="cost" type="number" step={PRICE_STEP} min="0" className="input" defaultValue={product?.cost ?? 0} />
       </div>
       {!product && (
         <div>
