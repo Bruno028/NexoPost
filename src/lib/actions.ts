@@ -96,6 +96,7 @@ const productSchema = z.object({
   cost: z.coerce.number().min(0, "El costo no puede ser negativo"),
   stock: z.coerce.number().int().min(0, "El stock no puede ser negativo"),
   minStock: z.coerce.number().int().min(0),
+  ivaRate: z.coerce.number().refine((v) => v === 0 || v === 5 || v === 10, "IVA: exenta, 5% o 10%").default(10),
   categoryId: z
     .string()
     .optional()
@@ -211,6 +212,7 @@ const quickSchema = z.object({
   price: z.coerce.number().min(0, "El precio no puede ser negativo").max(1e9),
   cost: z.coerce.number().min(0, "El costo no puede ser negativo").max(1e9).default(0),
   stock: z.coerce.number().int().min(0, "El stock no puede ser negativo").max(1_000_000),
+  ivaRate: z.coerce.number().refine((v) => v === 0 || v === 5 || v === 10, "IVA: exenta, 5% o 10%").default(10),
   categoryId: z.number().int().positive().nullable().optional(),
 });
 
@@ -279,7 +281,14 @@ export async function deleteCategory(id: number) {
 /* ---------- Ventas (dueño y empleados) ---------- */
 
 const saleSchema = z.object({
-  paymentMethod: z.enum(["EFECTIVO", "TARJETA", "TRANSFERENCIA"]),
+  paymentMethod: z.enum(["EFECTIVO", "TARJETA", "TRANSFERENCIA", "QR"]),
+  customerName: z.string().trim().max(120).nullish(),
+  customerRuc: z
+    .string()
+    .trim()
+    .max(20)
+    .nullish()
+    .refine((v) => !v || /^\d{3,9}(-\d)?$/.test(v), "RUC o CI del cliente: solo números (80012345-6 o 1234567)"),
   items: z
     .array(z.object({ productId: z.number().int(), quantity: z.number().int().positive() }))
     .min(1, "El carrito está vacío"),
@@ -289,6 +298,8 @@ const saleSchema = z.object({
 export async function createSale(input: {
   paymentMethod: PaymentMethod;
   cashReceived?: number | null;
+  customerName?: string | null;
+  customerRuc?: string | null;
   items: { productId: number; quantity: number }[];
 }): Promise<{ error?: string; saleId?: number; total?: number }> {
   let user;
@@ -319,18 +330,19 @@ export async function createSale(input: {
         UPDATE "Product" p SET stock = p.stock - i.qty, "updatedAt" = now()
         FROM input i
         WHERE p.id = i.product_id AND p.active AND p.stock >= i.qty
-        RETURNING p.id, p.price, p.cost, i.qty
+        RETURNING p.id, p.price, p.cost, p."ivaRate", i.qty
       ),
       sale AS (
-        INSERT INTO "Sale" (total, "cashReceived", "paymentMethod", "userId")
+        INSERT INTO "Sale" (total, "cashReceived", "paymentMethod", "userId", "customerName", "customerRuc")
         SELECT COALESCE(SUM(price * qty), 0),
                CASE WHEN ${received}::numeric >= COALESCE(SUM(price * qty), 0) THEN ${received}::numeric END,
-               ${parsed.data.paymentMethod}::text::"PaymentMethod", ${user.id}::int FROM upd
+               ${parsed.data.paymentMethod}::text::"PaymentMethod", ${user.id}::int,
+               ${parsed.data.customerName || null}::text, ${parsed.data.customerRuc || null}::text FROM upd
         RETURNING id, total
       ),
       items AS (
-        INSERT INTO "SaleItem" ("saleId", "productId", quantity, "unitPrice", "unitCost", subtotal)
-        SELECT sale.id, upd.id, upd.qty, upd.price, upd.cost, upd.price * upd.qty FROM sale, upd
+        INSERT INTO "SaleItem" ("saleId", "productId", quantity, "unitPrice", "unitCost", subtotal, "ivaRate")
+        SELECT sale.id, upd.id, upd.qty, upd.price, upd.cost, upd.price * upd.qty, upd."ivaRate" FROM sale, upd
       ),
       mov AS (
         INSERT INTO "StockMovement" ("productId", type, quantity, note)
@@ -457,12 +469,37 @@ export async function closeUserSessions(id: number) {
 
 /* ---------- Datos del comercio (solo dueño) ---------- */
 
+const opt = (max: number) => z.string().trim().max(max).optional().transform((v) => v || null);
+const optDate = z
+  .string()
+  .optional()
+  .transform((v) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00Z`) : null));
+
 const businessSchema = z.object({
   name: z.string().trim().min(1, "El nombre del comercio es obligatorio").max(80),
-  ruc: z.string().trim().max(30).optional(),
-  address: z.string().trim().max(120).optional(),
-  phone: z.string().trim().max(40).optional(),
-  footer: z.string().trim().max(160).optional(),
+  legalName: opt(120),
+  ruc: z
+    .string()
+    .trim()
+    .max(30)
+    .optional()
+    .refine((v) => !v || /^\d{3,9}-\d$/.test(v), "RUC con el formato 80012345-6")
+    .transform((v) => v || null),
+  activity: opt(120),
+  address: opt(160),
+  phone: opt(40),
+  email: z.union([z.literal(""), z.string().trim().email("Correo no válido").max(120)]).optional().transform((v) => v || null),
+  timbrado: z
+    .string()
+    .trim()
+    .optional()
+    .refine((v) => !v || /^\d{8}$/.test(v), "El timbrado tiene 8 dígitos")
+    .transform((v) => v || null),
+  timbradoFrom: optDate,
+  timbradoTo: optDate,
+  establishment: z.string().trim().regex(/^\d{3}$/, "Establecimiento: 3 dígitos (001)").default("001"),
+  expeditionPoint: z.string().trim().regex(/^\d{3}$/, "Punto de expedición: 3 dígitos (001)").default("001"),
+  footer: opt(160),
 });
 
 export async function saveBusiness(_: FormState, formData: FormData): Promise<FormState> {
@@ -470,10 +507,44 @@ export async function saveBusiness(_: FormState, formData: FormData): Promise<Fo
     await actionUser("ADMIN");
     const parsed = businessSchema.safeParse(Object.fromEntries(formData));
     if (!parsed.success) return { error: parsed.error.issues[0].message };
-    const d = { ...parsed.data, ruc: parsed.data.ruc || null, address: parsed.data.address || null, phone: parsed.data.phone || null, footer: parsed.data.footer || null };
+    const d = parsed.data;
+    if (d.timbradoFrom && d.timbradoTo && d.timbradoFrom > d.timbradoTo) return { error: "La vigencia del timbrado termina antes de empezar" };
     await prisma.business.upsert({ where: { id: 1 }, create: { id: 1, ...d }, update: d });
     refreshAll();
     return { ok: "Datos del comercio guardados" };
+  });
+}
+
+const payQrSchema = z.object({
+  payBank: opt(60),
+  payHolder: opt(80),
+  payDoc: opt(30),
+  payAlias: opt(80),
+  payLink: z
+    .string()
+    .trim()
+    .max(500)
+    .optional()
+    .refine((v) => !v || /^https:\/\//i.test(v), "El enlace de cobro debe empezar con https://")
+    .transform((v) => v || null),
+  // Imagen del QR del banco ya achicada en el navegador. "" = sin cambios, "-" = quitar.
+  payQrImage: z
+    .string()
+    .max(400_000, "La imagen del QR es muy grande")
+    .optional()
+    .refine((v) => !v || v === "-" || /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v), "Imagen no válida"),
+});
+
+export async function savePaymentQr(_: FormState, formData: FormData): Promise<FormState> {
+  return guarded(async () => {
+    await actionUser("ADMIN");
+    const parsed = payQrSchema.safeParse(Object.fromEntries(formData));
+    if (!parsed.success) return { error: parsed.error.issues[0].message };
+    const { payQrImage, ...rest } = parsed.data;
+    const data = { ...rest, ...(payQrImage ? { payQrImage: payQrImage === "-" ? null : payQrImage } : {}) };
+    await prisma.business.upsert({ where: { id: 1 }, create: { id: 1, ...data }, update: data });
+    refreshAll();
+    return { ok: "Datos de cobro con QR guardados" };
   });
 }
 
@@ -498,5 +569,48 @@ export async function changeOwnPassword(_: FormState, formData: FormData): Promi
     });
     await createSession({ ...me, sv: updated.sessionVersion });
     return { ok: "Contraseña cambiada. Se cerró la sesión en los demás dispositivos." };
+  });
+}
+
+/* ---------- Envío del comprobante (WhatsApp / correo / otra app) ---------- */
+
+async function ownSale(saleId: number) {
+  const user = await actionUser();
+  if (!Number.isInteger(saleId) || saleId <= 0 || saleId > 2_147_483_647) return null;
+  const sale = await prisma.sale.findUnique({ where: { id: saleId }, select: { id: true, userId: true } });
+  if (!sale || (user.role !== "ADMIN" && sale.userId !== user.id)) return null;
+  return sale;
+}
+
+export async function receiptShareInfo(saleId: number): Promise<{ error?: string; text?: string; plain?: string; url?: string; pdfUrl?: string; number?: string; business?: string }> {
+  try {
+    if (!(await ownSale(saleId))) return { error: "No se encontró la venta" };
+  } catch (e) {
+    if (e instanceof AuthError) return { error: e.message };
+    throw e;
+  }
+  const { loadReceipt, receiptLinks, shareText } = await import("@/lib/receipt");
+  const r = await loadReceipt(saleId);
+  if (!r) return { error: "No se encontró la venta" };
+  const links = await receiptLinks(saleId);
+  return { text: shareText(r, links), plain: shareText(r, links, false), ...links, number: r.number, business: r.business.name };
+}
+
+const contactSchema = z.discriminatedUnion("channel", [
+  z.object({ channel: z.literal("whatsapp"), value: z.string().regex(/^595\d{8,10}$/, "Número no válido") }),
+  z.object({ channel: z.literal("email"), value: z.string().trim().email("Correo no válido").max(120) }),
+]);
+
+// Guarda a dónde se envió el comprobante (queda en el historial de la venta).
+export async function saveSaleContact(saleId: number, input: { channel: "whatsapp" | "email"; value: string }): Promise<FormState> {
+  return guarded(async () => {
+    if (!(await ownSale(saleId))) return { error: "No se encontró la venta" };
+    const parsed = contactSchema.safeParse(input);
+    if (!parsed.success) return { error: parsed.error.issues[0].message };
+    await prisma.sale.update({
+      where: { id: saleId },
+      data: parsed.data.channel === "whatsapp" ? { customerPhone: parsed.data.value } : { customerEmail: parsed.data.value },
+    });
+    return { ok: "Enviado" };
   });
 }

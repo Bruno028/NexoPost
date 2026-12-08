@@ -85,6 +85,7 @@ export function SalesFilters({ sellers, isAdmin }: { sellers: { id: number; name
             <option value="EFECTIVO">Efectivo</option>
             <option value="TARJETA">Tarjeta</option>
             <option value="TRANSFERENCIA">Transferencia</option>
+            <option value="QR">Pago QR</option>
           </select>
         </div>
       </div>

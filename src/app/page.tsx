@@ -21,11 +21,11 @@ type Data = {
   month_total: string; month_count: number; month_profit: string;
   product_count: number; inventory_value: string;
   daily: { day: string; total: string; count: number }[];
-  payments: { method: "EFECTIVO" | "TARJETA" | "TRANSFERENCIA"; total: string; count: number }[];
+  payments: { method: "EFECTIVO" | "TARJETA" | "TRANSFERENCIA" | "QR"; total: string; count: number }[];
   sellers: { name: string; total: string; count: number }[];
   top: { name: string; qty: number; total: string }[];
   low_stock: { id: number; name: string; stock: number; minStock: number }[];
-  recent: { id: number; total: string; createdAt: string; seller: string | null; method: "EFECTIVO" | "TARJETA" | "TRANSFERENCIA" }[];
+  recent: { id: number; total: string; createdAt: string; seller: string | null; method: "EFECTIVO" | "TARJETA" | "TRANSFERENCIA" | "QR" }[];
 };
 
 async function Dashboard() {
@@ -144,7 +144,7 @@ async function Dashboard() {
         <section className="card md:col-span-2 xl:col-span-1">
           <h2 className="section-title mb-4">Medios de pago del mes</h2>
           <PaymentMix
-            parts={(["EFECTIVO", "TARJETA", "TRANSFERENCIA"] as const).map((m) => {
+            parts={(["EFECTIVO", "TARJETA", "TRANSFERENCIA", "QR"] as const).map((m) => {
               const p = d.payments.find((x) => x.method === m);
               return { label: PAYMENT_LABELS[m], total: Number(p?.total ?? 0), count: p?.count ?? 0 };
             })}

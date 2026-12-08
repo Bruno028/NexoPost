@@ -64,8 +64,8 @@ async function Sales({ searchParams }: { searchParams: PageProps<"/ventas">["sea
         </div>
         <div className="card">
           <div className="kpi-label mb-3">Cierre de caja por medio de pago</div>
-          <div className="grid gap-2 sm:grid-cols-3 sm:gap-3">
-            {(["EFECTIVO", "TARJETA", "TRANSFERENCIA"] as const).map((m) => {
+          <div className="grid gap-2 sm:grid-cols-2 sm:gap-3 2xl:grid-cols-4">
+            {(["EFECTIVO", "TARJETA", "TRANSFERENCIA", "QR"] as const).map((m) => {
               const p = summary.by_payment.find((x) => x.method === m);
               return (
                 <div key={m} className={`flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 sm:block ${m === "EFECTIVO" ? "bg-emerald-50" : "bg-slate-50"}`}>

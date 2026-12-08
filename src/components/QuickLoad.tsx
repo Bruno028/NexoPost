@@ -201,6 +201,7 @@ function NewProductForm({
         price: String(f.get("price") ?? ""),
         cost: String(f.get("cost") || "0"),
         stock: String(f.get("stock") || "0"),
+        ivaRate: String(f.get("ivaRate") || "10"),
         categoryId: category ? Number(category) : null,
       });
       if (r.error || !r.product) {
@@ -246,6 +247,16 @@ function NewProductForm({
               <option key={c.id} value={c.id}>{c.name}</option>
             ))}
           </select>
+        </div>
+        <div className="col-span-2">
+          <span className="label">IVA</span>
+          <div className="grid grid-cols-3 gap-2">
+            {[["10", "10%"], ["5", "5%"], ["0", "Exenta"]].map(([v, t]) => (
+              <label key={v} className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-300 py-2 text-sm has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50 has-[:checked]:font-semibold has-[:checked]:text-brand-700">
+                <input type="radio" name="ivaRate" value={v} defaultChecked={v === "10"} className="sr-only" /> {t}
+              </label>
+            ))}
+          </div>
         </div>
       </div>
       {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}

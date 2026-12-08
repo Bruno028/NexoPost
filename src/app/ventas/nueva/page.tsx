@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
 import { dayAndMonthStart } from "@/lib/format";
+import { getBusiness, payQrOf } from "@/lib/business";
 import { PosTerminal } from "@/components/PosTerminal";
 import { Loading } from "@/components/Loading";
 
@@ -17,7 +18,7 @@ async function Terminal() {
   const user = await requireUser();
   const { startOfDay } = dayAndMonthStart();
 
-  const [products, categories, [today]] = await Promise.all([
+  const [products, categories, [today], business] = await Promise.all([
     prisma.product.findMany({
       where: { active: true },
       orderBy: { name: "asc" },
@@ -27,12 +28,14 @@ async function Terminal() {
     prisma.$queryRaw<{ count: number; total: string }[]>`
       SELECT COUNT(*)::int AS count, COALESCE(SUM(total), 0)::text AS total FROM "Sale"
       WHERE "userId" = ${user.id}::int AND status = 'COMPLETADA' AND "createdAt" >= ${startOfDay}`,
+    getBusiness(),
   ]);
 
   return (
     <PosTerminal
       seller={user.name}
       canCreateProducts={user.role === "ADMIN"}
+      payQr={payQrOf(business)}
       today={{ count: today.count, total: Number(today.total) }}
       categories={categories}
       products={products.map((p) => ({

@@ -1,8 +1,8 @@
 import { Suspense } from "react";
-import { LogOut, Store, ShieldCheck } from "lucide-react";
+import { LogOut, QrCode, Store, ShieldCheck } from "lucide-react";
 import { logout } from "@/lib/actions";
 import { getBusiness } from "@/lib/business";
-import { BusinessForm } from "@/components/BusinessForm";
+import { BusinessForm, PaymentQrForm } from "@/components/BusinessForm";
 import { requireUser } from "@/lib/auth";
 import { ChangeOwnPasswordForm } from "@/components/UserForms";
 import { PageHeader } from "@/components/ui";
@@ -29,11 +29,24 @@ async function Account() {
         }
       />
       {business && (
-        <section className="card">
-          <h2 className="mb-1 flex items-center gap-2 font-semibold"><Store size={18} className="text-brand-600" /> Datos del comercio</h2>
-          <p className="mb-4 text-sm text-slate-500">Aparecen en el encabezado de cada comprobante.</p>
-          <BusinessForm business={business} />
-        </section>
+        <>
+          <section className="card">
+            <h2 className="section-title mb-1 flex items-center gap-2"><Store size={18} className="text-brand-600" /> Datos del comercio</h2>
+            <p className="mb-4 text-sm text-slate-500">Aparecen en el encabezado de cada comprobante, con el formato de la DNIT.</p>
+            <BusinessForm
+              business={{
+                ...business,
+                timbradoFrom: business.timbradoFrom?.toISOString().slice(0, 10) ?? null,
+                timbradoTo: business.timbradoTo?.toISOString().slice(0, 10) ?? null,
+              }}
+            />
+          </section>
+          <section className="card scroll-mt-20" id="cobro-qr">
+            <h2 className="section-title mb-1 flex items-center gap-2"><QrCode size={18} className="text-brand-600" /> Cobro con QR</h2>
+            <p className="mb-4 text-sm text-slate-500">Lo que ve el cliente al elegir “QR” en la caja.</p>
+            <PaymentQrForm info={business} />
+          </section>
+        </>
       )}
       <div className="grid gap-6 lg:grid-cols-[1fr_1fr]">
         <section className="card">

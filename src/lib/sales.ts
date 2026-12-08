@@ -13,7 +13,7 @@ export type SalesFilters = {
   desde?: string;
   hasta?: string;
   userId?: number;
-  payment?: "EFECTIVO" | "TARJETA" | "TRANSFERENCIA";
+  payment?: "EFECTIVO" | "TARJETA" | "TRANSFERENCIA" | "QR";
   includeVoided: boolean;
 };
 
@@ -31,7 +31,7 @@ export function parseSalesFilters(params: Params, user: SessionUser): SalesFilte
     desde,
     hasta,
     userId: user.role === "ADMIN" ? (Number.isInteger(vendedor) && vendedor > 0 && vendedor < 2_147_483_647 ? vendedor : undefined) : user.id,
-    payment: pago === "EFECTIVO" || pago === "TARJETA" || pago === "TRANSFERENCIA" ? pago : undefined,
+    payment: pago === "EFECTIVO" || pago === "TARJETA" || pago === "TRANSFERENCIA" || pago === "QR" ? pago : undefined,
     includeVoided: one(params.anuladas) !== "no",
   };
 }
@@ -52,7 +52,7 @@ export type SalesSummary = {
   total: string;
   profit: string;
   voided: number;
-  by_payment: { method: "EFECTIVO" | "TARJETA" | "TRANSFERENCIA"; count: number; total: string }[];
+  by_payment: { method: "EFECTIVO" | "TARJETA" | "TRANSFERENCIA" | "QR"; count: number; total: string }[];
 };
 
 // Totales del período en una consulta (las anuladas no suman).

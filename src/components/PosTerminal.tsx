@@ -1,25 +1,29 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import {
-  ArrowLeftRight, Banknote, CheckCircle2, ChevronDown, CreditCard, Minus, PackageX, Plus, Printer, ScanLine, Search,
-  ShoppingCart, Trash2, Undo2, X,
+  ArrowLeftRight, Banknote, CheckCircle2, ChevronDown, CreditCard, Minus, PackageX, Plus, Printer, QrCode, ScanLine, Search,
+  Send, ShoppingCart, Trash2, Undo2, UserRound, X,
 } from "lucide-react";
 import { createSale } from "@/lib/actions";
 import { formatMoney, PRICE_STEP } from "@/lib/format";
+import type { PayQr } from "@/lib/business";
 import { BarcodeScanner, type ScanFeedback, type ScanResult } from "@/components/BarcodeScanner";
+import { PayQrPanel, hasPayQr } from "@/components/PayQrPanel";
+import { ShareReceiptDialog } from "@/components/ShareReceipt";
 import { useHasCamera, useIsTouch } from "@/lib/useDevice";
 
 type Product = { id: number; sku: string; name: string; price: number; stock: number; low: boolean; categoryId: number | null };
 type Line = { product: Product; quantity: number };
-type Payment = "EFECTIVO" | "TARJETA" | "TRANSFERENCIA";
+type Payment = "EFECTIVO" | "TARJETA" | "TRANSFERENCIA" | "QR";
 type Done = { saleId: number; total: number; change: number | null; items: number };
 
 const PAYMENTS: { key: Payment; label: string; Icon: typeof Banknote }[] = [
   { key: "EFECTIVO", label: "Efectivo", Icon: Banknote },
   { key: "TARJETA", label: "Tarjeta", Icon: CreditCard },
   { key: "TRANSFERENCIA", label: "Transf.", Icon: ArrowLeftRight },
+  { key: "QR", label: "QR", Icon: QrCode },
 ];
 
 const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
@@ -38,33 +42,94 @@ export function PosTerminal({
   categories,
   seller,
   canCreateProducts = false,
+  payQr,
   today: initialToday,
 }: {
   canCreateProducts?: boolean;
   products: Product[];
   categories: { id: number; name: string }[];
   seller: string;
+  payQr: PayQr;
   today: { count: number; total: number };
 }) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<number | "all">("all");
-  const [cart, setCart] = useState<Line[]>([]);
   const [payment, setPayment] = useState<Payment>("EFECTIVO");
   const [received, setReceived] = useState("");
+  const [customerOpen, setCustomerOpen] = useState(false);
+  const [customerName, setCustomerName] = useState("");
+  const [customerRuc, setCustomerRuc] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<Done | null>(null);
+  const [sharing, setSharing] = useState(false);
   const [today, setToday] = useState(initialToday);
   const [pending, startTransition] = useTransition();
   const searchRef = useRef<HTMLInputElement>(null);
   const [scanning, setScanning] = useState(false);
-  const [scanLog, setScanLog] = useState<number[]>([]); // ids agregados con el escáner (para deshacer)
   const [unknownCode, setUnknownCode] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false); // ticket en el celular
   const isTouch = useIsTouch();
   const hasCamera = useHasCamera();
+
+  /* ---------- Carrito ----------
+     El escáner puede leer varios códigos antes de que React vuelva a pintar. Por eso el carrito vive
+     en una ref (siempre al día) y el estado solo sirve para pintar: nunca se calcula con datos viejos. */
+  const [cart, setCartState] = useState<Line[]>([]);
+  const cartRef = useRef<Line[]>([]);
+  const scanLog = useRef<number[]>([]); // ids agregados con el escáner, para "deshacer último"
+  const [recentScans, setRecentScans] = useState<number[]>([]); // últimos ids distintos, para el resumen
+  const syncRecent = () => {
+    const out: number[] = [];
+    for (let i = scanLog.current.length - 1; i >= 0 && out.length < 3; i--) if (!out.includes(scanLog.current[i])) out.push(scanLog.current[i]);
+    setRecentScans(out);
+  };
+  const [lastLineId, setLastLineId] = useState<number | null>(null);
+
+  const setCart = useCallback((next: Line[]) => {
+    cartRef.current = next;
+    setCartState(next);
+  }, []);
+  const qtyOf = (id: number) => cartRef.current.find((l) => l.product.id === id)?.quantity ?? 0;
+
+  // Agrega una unidad. Devuelve false si no queda stock.
+  const addOne = useCallback(
+    (product: Product) => {
+      const prev = cartRef.current;
+      const line = prev.find((l) => l.product.id === product.id);
+      if ((line?.quantity ?? 0) >= product.stock) return false;
+      setCart(
+        line
+          ? prev.map((l) => (l.product.id === product.id ? { ...l, quantity: l.quantity + 1 } : l))
+          : [...prev, { product, quantity: 1 }],
+      );
+      setLastLineId(product.id);
+      setError(null);
+      return true;
+    },
+    [setCart],
+  );
+
+  const setQty = useCallback(
+    (id: number, quantity: number) => {
+      setCart(
+        cartRef.current
+          .map((l) => (l.product.id === id ? { ...l, quantity: Math.max(0, Math.min(Math.floor(quantity) || 0, l.product.stock)) } : l))
+          .filter((l) => l.quantity > 0),
+      );
+    },
+    [setCart],
+  );
+
   useEffect(() => {
     if (!window.matchMedia("(pointer: coarse)").matches) searchRef.current?.focus();
   }, []);
+
+  // Al agregar, la línea tocada se ve en el ticket aunque la lista sea larga.
+  const listRef = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (lastLineId == null) return;
+    listRef.current?.querySelector(`[data-line="${lastLineId}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [lastLineId, cart]);
 
   // Búsqueda sin importar mayúsculas ni tildes ("cafe" encuentra "Café"), por varias palabras.
   const index = useMemo(() => products.map((p) => `${fold(p.name)} ${p.sku.toLowerCase()}`), [products]);
@@ -74,42 +139,23 @@ export function PosTerminal({
       (p, i) => (category === "all" || p.categoryId === category) && words.every((w) => index[i].includes(w)),
     );
   }, [query, category, products, index]);
+  const bySku = useMemo(() => new Map(products.map((p) => [p.sku.toLowerCase(), p])), [products]);
+  const findByCode = (code: string) => bySku.get(code.trim().toLowerCase());
 
   const inCart = (id: number) => cart.find((l) => l.product.id === id)?.quantity ?? 0;
   const total = cart.reduce((sum, l) => sum + l.product.price * l.quantity, 0);
   const units = cart.reduce((sum, l) => sum + l.quantity, 0);
   const receivedNum = Number(received || 0);
   const change = payment === "EFECTIVO" && received ? receivedNum - total : null;
-  const canCharge = cart.length > 0 && !pending && (payment !== "EFECTIVO" || !received || receivedNum >= total);
-
-  function add(product: Product) {
-    setError(null);
-    setCart((prev) => {
-      const line = prev.find((l) => l.product.id === product.id);
-      if (line) {
-        if (line.quantity >= product.stock) return prev;
-        return prev.map((l) => (l.product.id === product.id ? { ...l, quantity: l.quantity + 1 } : l));
-      }
-      return product.stock > 0 ? [...prev, { product, quantity: 1 }] : prev;
-    });
-  }
-
-  function setQty(id: number, quantity: number) {
-    setCart((prev) =>
-      prev
-        .map((l) => (l.product.id === id ? { ...l, quantity: Math.max(0, Math.min(quantity, l.product.stock)) } : l))
-        .filter((l) => l.quantity > 0),
-    );
-  }
-
-  const findByCode = (code: string) => products.find((p) => p.sku.toLowerCase() === code.trim().toLowerCase());
+  const qrReady = payment !== "QR" || hasPayQr(payQr);
+  const canCharge = cart.length > 0 && !pending && qrReady && (payment !== "EFECTIVO" || !received || receivedNum >= total);
 
   /* ---------- Escáner con la cámara (continuo) ---------- */
   function scanAdd(p: Product): ScanFeedback {
-    const have = inCart(p.id);
-    if (p.stock - have <= 0) return { ok: false, message: `${p.name}: sin stock`, detail: have ? `Ya están las ${have} unidades en el ticket` : "No quedan unidades" };
-    add(p);
-    setScanLog((l) => [...l, p.id]);
+    const have = qtyOf(p.id);
+    if (!addOne(p)) return { ok: false, message: `${p.name}: sin stock`, detail: have ? `Ya están las ${have} unidades en el ticket` : "No quedan unidades" };
+    scanLog.current.push(p.id);
+    syncRecent();
     setUnknownCode(null);
     return { ok: true, message: p.name, detail: `${formatMoney(p.price)}${have ? ` · ahora ${have + 1} en el ticket` : ""}` };
   }
@@ -122,22 +168,23 @@ export function PosTerminal({
     }
     // Mismo código dos veces seguidas: se confirma para no cobrar de más por una lectura repetida.
     if (repeat) {
-      return { confirm: `¿Agregar otra unidad de ${p.name}?`, detail: `Ya hay ${inCart(p.id)} en el ticket`, onConfirm: () => scanAdd(p) };
+      return { confirm: `¿Agregar otra unidad de ${p.name}?`, detail: `Ya hay ${qtyOf(p.id)} en el ticket`, onConfirm: () => scanAdd(p) };
     }
     return scanAdd(p);
   }
 
   function undoLastScan() {
-    const last = scanLog[scanLog.length - 1];
+    const last = scanLog.current.pop();
     if (last === undefined) return;
-    setScanLog((l) => l.slice(0, -1));
-    setQty(last, inCart(last) - 1);
+    setQty(last, qtyOf(last) - 1);
+    syncRecent();
   }
 
   function closeScanner() {
     setScanning(false);
-    setScanLog([]);
-    if (cart.length > 0) setSheetOpen(true);
+    scanLog.current = [];
+    setRecentScans([]);
+    if (cartRef.current.length > 0) setSheetOpen(true);
   }
 
   // Lector USB (escribe el código + Enter): se agrega el producto exacto.
@@ -146,7 +193,7 @@ export function PosTerminal({
     const exact = findByCode(query);
     const target = exact ?? (filtered.length === 1 ? filtered[0] : undefined);
     if (target) {
-      add(target);
+      if (!addOne(target)) setError(`${target.name}: no queda más stock`);
       setQuery("");
       setUnknownCode(null);
     } else if (/^\d{6,}$/.test(query.trim())) {
@@ -157,11 +204,14 @@ export function PosTerminal({
 
   function checkout() {
     if (!canCharge) return;
+    const lines = cartRef.current;
     startTransition(async () => {
       const result = await createSale({
         paymentMethod: payment,
         cashReceived: payment === "EFECTIVO" && received ? receivedNum : null,
-        items: cart.map((l) => ({ productId: l.product.id, quantity: l.quantity })),
+        customerName: customerName.trim() || null,
+        customerRuc: customerRuc.trim() || null,
+        items: lines.map((l) => ({ productId: l.product.id, quantity: l.quantity })),
       });
       if (result.error || !result.saleId) {
         setError(result.error ?? "No se pudo registrar la venta");
@@ -173,12 +223,16 @@ export function PosTerminal({
       setCart([]);
       setReceived("");
       setPayment("EFECTIVO");
+      setCustomerName("");
+      setCustomerRuc("");
+      setCustomerOpen(false);
       setSheetOpen(false);
     });
   }
 
   function newSale() {
     setDone(null);
+    setSharing(false);
     setError(null);
     if (!isTouch) setTimeout(() => searchRef.current?.focus(), 0);
   }
@@ -186,8 +240,9 @@ export function PosTerminal({
   // Atajos: "/" busca, Ctrl+Enter cobra, Esc cierra avisos.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (sharing || scanning) return;
       const typing = (e.target as HTMLElement)?.tagName === "INPUT";
-      if (done && (e.key === "Escape" || e.key === "Enter")) {
+      if (done && (e.key === "Escape" || (e.key === "Enter" && !typing))) {
         e.preventDefault();
         newSale();
       } else if (e.key === "Escape" && sheetOpen) {
@@ -204,7 +259,8 @@ export function PosTerminal({
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const lastScanned = scanLog.slice(-3).reverse().map((id) => cart.find((l) => l.product.id === id)).filter(Boolean) as Line[];
+  // Resumen del escáner: últimos productos distintos (sin claves repetidas).
+  const lastScanned = recentScans.map((id) => cart.find((l) => l.product.id === id)).filter((l): l is Line => !!l);
 
   return (
     <div className="space-y-4">
@@ -220,7 +276,7 @@ export function PosTerminal({
         </div>
       </header>
 
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_400px]">
         {/* ---------- Productos ---------- */}
         <section className="min-w-0 lg:rounded-2xl lg:border lg:border-slate-200/80 lg:bg-white lg:p-4 lg:shadow-sm">
           {/* Buscador fijo arriba al desplazarse (celular) */}
@@ -276,7 +332,7 @@ export function PosTerminal({
               return (
                 <li key={p.id}>
                   <button
-                    onClick={() => add(p)}
+                    onClick={() => addOne(p)}
                     disabled={available <= 0}
                     className={`relative flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-45 sm:h-full sm:min-h-28 sm:flex-col sm:items-stretch sm:gap-0 sm:p-3 ${
                       qty > 0 ? "border-brand-500 bg-brand-50 ring-2 ring-brand-100" : "border-slate-200 bg-white hover:border-brand-500 hover:shadow-sm"
@@ -308,136 +364,170 @@ export function PosTerminal({
           </ul>
         </section>
 
-        {/* ---------- Ticket: columna fija en PC, panel que sube desde abajo en celular ---------- */}
+        {/* ---------- Ticket: columna fija en PC, panel que sube desde abajo en celular ----------
+            Tres zonas: cabecera, lista con su propio desplazamiento y pie fijo (total, pago, cobrar).
+            Así, con muchos productos la lista se desplaza y nada se encima. */}
         {sheetOpen && <div className="fixed inset-0 z-50 bg-slate-900/40 lg:hidden" onClick={() => setSheetOpen(false)} />}
         <aside
           id="ticket"
           aria-label="Ticket"
-          className={`card flex flex-col gap-4 p-4 max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-50 max-lg:max-h-[92dvh] max-lg:overflow-y-auto max-lg:rounded-b-none max-lg:rounded-t-3xl max-lg:pb-[max(1rem,env(safe-area-inset-bottom))] max-lg:shadow-2xl max-lg:transition-transform max-lg:duration-300 lg:sticky lg:top-8 lg:max-h-[calc(100vh-4rem)] lg:overflow-y-auto ${
+          className={`flex min-h-0 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-50 max-lg:max-h-[92dvh] max-lg:rounded-b-none max-lg:rounded-t-3xl max-lg:shadow-2xl max-lg:transition-transform max-lg:duration-300 lg:sticky lg:top-8 lg:max-h-[calc(100vh-4rem)] ${
             sheetOpen ? "max-lg:translate-y-0" : "max-lg:invisible max-lg:translate-y-full"
           }`}
         >
-          <div className="mx-auto -mt-1 h-1.5 w-10 rounded-full bg-slate-200 lg:hidden" />
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="flex items-center gap-2 text-lg font-semibold">
-              <ShoppingCart size={20} /> Ticket
-              {units > 0 && <span className="badge bg-brand-50 text-brand-700">{units} art.</span>}
-            </h2>
-            <div className="flex items-center gap-1">
-              {cart.length > 0 && (
-                <button className="rounded-lg px-2 py-1 text-xs text-slate-500 hover:bg-red-50 hover:text-red-600" onClick={() => setCart([])}>Vaciar</button>
-              )}
-              <button className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 lg:hidden" onClick={() => setSheetOpen(false)} aria-label="Cerrar ticket">
-                <ChevronDown size={20} />
-              </button>
+          {/* Cabecera */}
+          <div className="shrink-0 border-b border-slate-100 px-4 pb-3 pt-2 lg:pt-4">
+            <div className="mx-auto mb-2 h-1.5 w-10 rounded-full bg-slate-200 lg:hidden" />
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 text-lg font-semibold">
+                <ShoppingCart size={20} /> Ticket
+                {units > 0 && <span className="badge bg-brand-50 text-brand-700">{units} art. · {cart.length} {cart.length === 1 ? "producto" : "productos"}</span>}
+              </h2>
+              <div className="flex items-center gap-1">
+                {cart.length > 0 && (
+                  <button className="rounded-lg px-2 py-1 text-xs text-slate-500 hover:bg-red-50 hover:text-red-600" onClick={() => setCart([])}>Vaciar</button>
+                )}
+                <button className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 lg:hidden" onClick={() => setSheetOpen(false)} aria-label="Cerrar ticket">
+                  <ChevronDown size={20} />
+                </button>
+              </div>
             </div>
           </div>
 
-          <div className="min-h-20">
+          {/* Lista (se desplaza sola) */}
+          <div className="min-h-[5rem] flex-1 overflow-y-auto overscroll-contain px-4">
             {cart.length === 0 ? (
-              <p className="rounded-xl border border-dashed border-slate-300 py-8 text-center text-sm text-slate-500">
+              <p className="my-4 rounded-xl border border-dashed border-slate-300 py-8 text-center text-sm text-slate-500">
                 Toca un producto o escanea un código para empezar.
               </p>
             ) : (
-              <ul className="divide-y divide-slate-100">
+              <ul ref={listRef} className="divide-y divide-slate-100">
                 {cart.map((l) => (
-                  <li key={l.product.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 py-2.5 text-sm">
+                  <li
+                    key={l.product.id}
+                    data-line={l.product.id}
+                    className={`grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 py-2 text-sm transition-colors ${lastLineId === l.product.id ? "bg-brand-50/60" : ""}`}
+                  >
                     <div className="min-w-0">
-                      <div className="truncate font-medium">{l.product.name}</div>
+                      <div className="truncate font-medium leading-tight">{l.product.name}</div>
                       <div className="text-xs text-slate-500">{formatMoney(l.product.price)} c/u</div>
                     </div>
-                    <span className="money text-right font-semibold">{formatMoney(l.product.price * l.quantity)}</span>
-                    <div className="col-span-2 flex items-center justify-between">
-                      <div className="flex items-center rounded-xl border border-slate-200">
-                        <button className="grid h-9 w-9 place-items-center text-slate-600 hover:text-brand-600" onClick={() => setQty(l.product.id, l.quantity - 1)} aria-label="Quitar uno">
-                          <Minus size={15} />
-                        </button>
-                        <input
-                          type="number"
-                          inputMode="numeric"
-                          className="w-11 bg-transparent text-center text-sm font-semibold tabular-nums outline-none"
-                          value={l.quantity}
-                          min={1}
-                          max={l.product.stock}
-                          onChange={(e) => setQty(l.product.id, Number(e.target.value) || 0)}
-                          aria-label={`Cantidad de ${l.product.name}`}
-                        />
-                        <button className="grid h-9 w-9 place-items-center text-slate-600 hover:text-brand-600 disabled:opacity-30" disabled={l.quantity >= l.product.stock} onClick={() => setQty(l.product.id, l.quantity + 1)} aria-label="Agregar uno">
-                          <Plus size={15} />
-                        </button>
-                      </div>
-                      <button className="grid h-9 w-9 place-items-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600" onClick={() => setQty(l.product.id, 0)} aria-label={`Quitar ${l.product.name}`}>
-                        <Trash2 size={16} />
+                    <div className="flex items-center rounded-lg border border-slate-200">
+                      <button className="grid h-8 w-8 place-items-center text-slate-600 hover:text-red-600" onClick={() => setQty(l.product.id, l.quantity - 1)} aria-label={l.quantity === 1 ? `Quitar ${l.product.name}` : "Quitar uno"}>
+                        {l.quantity === 1 ? <Trash2 size={14} /> : <Minus size={14} />}
+                      </button>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        className="w-9 bg-transparent text-center text-sm font-semibold tabular-nums outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                        value={l.quantity}
+                        min={1}
+                        max={l.product.stock}
+                        onChange={(e) => setQty(l.product.id, Number(e.target.value))}
+                        aria-label={`Cantidad de ${l.product.name}`}
+                      />
+                      <button className="grid h-8 w-8 place-items-center text-slate-600 hover:text-brand-600 disabled:opacity-30" disabled={l.quantity >= l.product.stock} onClick={() => setQty(l.product.id, l.quantity + 1)} aria-label="Agregar uno">
+                        <Plus size={14} />
                       </button>
                     </div>
+                    <span className="money w-[5.5rem] text-right font-semibold">{formatMoney(l.product.price * l.quantity)}</span>
                   </li>
                 ))}
               </ul>
             )}
           </div>
 
-          <div className="flex items-baseline justify-between gap-3 border-t border-slate-200 pt-3">
-            <span className="text-slate-600">Total</span>
-            <span className="money text-3xl font-bold">{formatMoney(total)}</span>
-          </div>
+          {/* Pie fijo */}
+          <div className="max-h-[60%] shrink-0 space-y-3 overflow-y-auto border-t border-slate-200 bg-white px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 lg:max-h-none lg:pb-4">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="text-slate-600">Total</span>
+              <span className="money text-3xl font-bold">{formatMoney(total)}</span>
+            </div>
 
-          <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Medio de pago">
-            {PAYMENTS.map(({ key, label, Icon }) => (
-              <button
-                key={key}
-                role="radio"
-                aria-checked={payment === key}
-                onClick={() => setPayment(key)}
-                className={`flex flex-col items-center gap-1 rounded-xl border px-1 py-2.5 text-xs font-medium transition ${
-                  payment === key ? "border-brand-500 bg-brand-50 text-brand-700 ring-2 ring-brand-100" : "border-slate-300 text-slate-600 hover:border-brand-500"
-                }`}
-              >
-                <Icon size={18} />
-                {label}
-              </button>
-            ))}
-          </div>
+            <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="Medio de pago">
+              {PAYMENTS.map(({ key, label, Icon }) => (
+                <button
+                  key={key}
+                  role="radio"
+                  aria-checked={payment === key}
+                  onClick={() => setPayment(key)}
+                  className={`flex flex-col items-center gap-1 rounded-xl border px-1 py-2 text-xs font-medium transition ${
+                    payment === key ? "border-brand-500 bg-brand-50 text-brand-700 ring-2 ring-brand-100" : "border-slate-300 text-slate-600 hover:border-brand-500"
+                  }`}
+                >
+                  <Icon size={18} />
+                  {label}
+                </button>
+              ))}
+            </div>
 
-          {payment === "EFECTIVO" && total > 0 && (
-            <div className="space-y-2.5 rounded-xl bg-slate-50 p-3">
-              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3">
-                <div>
-                  <label className="label" htmlFor="received">Recibido</label>
-                  <input
-                    id="received"
-                    type="number"
-                    inputMode="numeric"
-                    step={PRICE_STEP}
-                    min={0}
-                    className="input text-base"
-                    placeholder="Monto que entrega"
-                    value={received}
-                    onChange={(e) => setReceived(e.target.value)}
-                  />
-                </div>
-                <div className="pb-1.5 text-right">
-                  <div className="text-xs text-slate-500">{change !== null && change < 0 ? "Faltan" : "Vuelto"}</div>
-                  <div className={`money text-lg font-bold ${change !== null && change < 0 ? "text-red-600" : "text-emerald-700"}`}>
-                    {change === null ? "—" : formatMoney(Math.abs(change))}
+            {payment === "EFECTIVO" && total > 0 && (
+              <div className="space-y-2 rounded-xl bg-slate-50 p-3">
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3">
+                  <div>
+                    <label className="label" htmlFor="received">Recibido</label>
+                    <input
+                      id="received"
+                      type="number"
+                      inputMode="numeric"
+                      step={PRICE_STEP}
+                      min={0}
+                      className="input text-base"
+                      placeholder="Monto que entrega"
+                      value={received}
+                      onChange={(e) => setReceived(e.target.value)}
+                    />
+                  </div>
+                  <div className="pb-1.5 text-right">
+                    <div className="text-xs text-slate-500">{change !== null && change < 0 ? "Faltan" : "Vuelto"}</div>
+                    <div className={`money text-lg font-bold ${change !== null && change < 0 ? "text-red-600" : "text-emerald-700"}`}>
+                      {change === null ? "—" : formatMoney(Math.abs(change))}
+                    </div>
                   </div>
                 </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {cashSuggestions(total).map((v, i) => (
+                    <button key={v} className={`truncate rounded-lg border px-1 py-1.5 text-xs font-medium ${receivedNum === v ? "border-brand-500 bg-brand-50 text-brand-700" : "border-slate-300 bg-white text-slate-700"}`} onClick={() => setReceived(String(v))}>
+                      {i === 0 ? "Exacto" : formatMoney(v).replace("Gs. ", "")}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="grid grid-cols-4 gap-1.5">
-                {cashSuggestions(total).map((v, i) => (
-                  <button key={v} className={`rounded-lg border px-1 py-1.5 text-xs font-medium ${receivedNum === v ? "border-brand-500 bg-brand-50 text-brand-700" : "border-slate-300 bg-white text-slate-700"}`} onClick={() => setReceived(String(v))}>
-                    {i === 0 ? "Exacto" : formatMoney(v).replace("Gs. ", "")}
+            )}
+
+            {payment === "QR" && total > 0 && <PayQrPanel qr={payQr} amount={total} canConfigure={canCreateProducts} />}
+
+            {/* Datos del cliente (opcional, para el comprobante) */}
+            {customerOpen ? (
+              <div className="grid grid-cols-[minmax(0,1fr)_8.5rem] gap-2 rounded-xl bg-slate-50 p-3">
+                <div className="col-span-2 flex items-center justify-between text-xs font-semibold text-slate-600">
+                  <span>Comprobante a nombre de</span>
+                  <button className="text-slate-400 hover:text-slate-600" onClick={() => { setCustomerOpen(false); setCustomerName(""); setCustomerRuc(""); }} aria-label="Quitar datos del cliente">
+                    <X size={15} />
                   </button>
-                ))}
+                </div>
+                <input className="input text-base" placeholder="Nombre o razón social" value={customerName} onChange={(e) => setCustomerName(e.target.value)} maxLength={120} aria-label="Nombre o razón social" />
+                <input className="input text-base" placeholder="RUC o CI" value={customerRuc} onChange={(e) => setCustomerRuc(e.target.value.replace(/[^\d-]/g, ""))} inputMode="numeric" maxLength={20} aria-label="RUC o CI" />
               </div>
-            </div>
-          )}
+            ) : (
+              <button className="flex items-center gap-1.5 text-xs font-medium text-brand-700 hover:underline" onClick={() => setCustomerOpen(true)}>
+                <UserRound size={14} /> Agregar nombre y RUC del cliente (opcional)
+              </button>
+            )}
 
-          {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+            {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
-          <button className="btn py-3.5 text-base" disabled={!canCharge} onClick={checkout}>
-            {pending ? "Registrando…" : cart.length ? `Cobrar ${formatMoney(total)}` : "Cobrar"}
-          </button>
-          <p className="hidden text-center text-xs text-slate-400 lg:block">Ctrl + Enter para cobrar</p>
+            <button className="btn w-full py-3.5 text-base" disabled={!canCharge} onClick={checkout}>
+              {pending
+                ? "Registrando…"
+                : !cart.length
+                  ? "Cobrar"
+                  : payment === "QR"
+                    ? `Pago recibido · Cobrar ${formatMoney(total)}`
+                    : `Cobrar ${formatMoney(total)}`}
+            </button>
+            <p className="hidden text-center text-xs text-slate-400 lg:block">Ctrl + Enter para cobrar</p>
+          </div>
         </aside>
       </div>
 
@@ -446,7 +536,7 @@ export function PosTerminal({
         <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 border-t border-slate-200 bg-white/95 px-3 py-2.5 backdrop-blur lg:hidden">
           <div className="mx-auto flex max-w-xl gap-2">
             {hasCamera && (
-              <button className={`${cart.length ? "btn-ghost" : "btn flex-1"} py-3`} onClick={() => setScanning(true)}>
+              <button className={`${cart.length ? "btn-ghost" : "btn flex-1"} py-3`} onClick={() => setScanning(true)} aria-label="Escanear productos">
                 <ScanLine size={20} /> {cart.length ? "" : "Escanear productos"}
               </button>
             )}
@@ -481,9 +571,12 @@ export function PosTerminal({
             )}
             <div className="mt-6 grid grid-cols-2 gap-2">
               <Link href={`/ventas/${done.saleId}/ticket?imprimir=1`} target="_blank" className="btn-ghost py-3">
-                <Printer size={16} /> Comprobante
+                <Printer size={16} /> Imprimir
               </Link>
-              <button className="btn py-3" onClick={newSale} autoFocus>
+              <button className="btn-ghost py-3" onClick={() => setSharing(true)}>
+                <Send size={16} /> Enviar
+              </button>
+              <button className="btn col-span-2 py-3" onClick={newSale} autoFocus>
                 Nueva venta
               </button>
             </div>
@@ -491,6 +584,7 @@ export function PosTerminal({
           </div>
         </div>
       )}
+      {done && sharing && <ShareReceiptDialog saleId={done.saleId} onClose={() => setSharing(false)} />}
 
       {scanning && (
         <BarcodeScanner

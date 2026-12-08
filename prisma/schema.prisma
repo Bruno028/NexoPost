@@ -22,6 +22,7 @@ model Product {
   cost       Decimal         @default(0) @db.Decimal(12, 2)
   stock      Int             @default(0)
   minStock   Int             @default(0)
+  ivaRate    Int             @default(10) // 0 = exenta, 5 o 10
   active     Boolean         @default(true)
   categoryId Int?
   category   Category?       @relation(fields: [categoryId], references: [id], onDelete: SetNull)
@@ -37,6 +38,7 @@ enum PaymentMethod {
   EFECTIVO
   TARJETA
   TRANSFERENCIA
+  QR
 }
 
 enum SaleStatus {
@@ -47,6 +49,10 @@ enum SaleStatus {
 model Sale {
   id            Int           @id @default(autoincrement())
   cashReceived  Decimal?      @db.Decimal(12, 2) // efectivo entregado por el cliente (para el vuelto)
+  customerName  String? // razón social o nombre del comprador (vacío = consumidor final)
+  customerRuc   String? // RUC o CI del comprador
+  customerPhone String? // a dónde se envió el comprobante
+  customerEmail String?
   total         Decimal       @db.Decimal(12, 2)
   paymentMethod PaymentMethod @default(EFECTIVO)
   status        SaleStatus    @default(COMPLETADA)
@@ -70,6 +76,7 @@ model SaleItem {
   unitPrice Decimal @db.Decimal(12, 2)
   unitCost  Decimal @default(0) @db.Decimal(12, 2)
   subtotal  Decimal @db.Decimal(12, 2)
+  ivaRate   Int     @default(10) // 0 = exenta, 5 o 10 (copiado del producto al vender)
 
   @@index([saleId])
 }
@@ -123,5 +130,21 @@ model Business {
   address   String?
   phone     String?
   footer    String?  @default("¡Gracias por su compra!")
+  // Datos fiscales (formato de comprobante DNIT)
+  legalName       String? // razón social (si difiere del nombre de fantasía)
+  activity        String? // actividad económica
+  email           String?
+  timbrado        String?
+  timbradoFrom    DateTime? @db.Date
+  timbradoTo      DateTime? @db.Date
+  establishment   String    @default("001")
+  expeditionPoint String    @default("001")
+  // Cobro con QR (transferencia / billetera)
+  payAlias  String? // alias o número de cuenta
+  payBank   String? // banco o billetera
+  payHolder String? // titular
+  payDoc    String? // CI o RUC del titular
+  payLink   String? // enlace o texto de cobro propio (si se tiene); si no, el QR lleva los datos de transferencia
+  payQrImage String? // imagen del QR fijo que entrega el banco/billetera (data URL, chica)
   updatedAt DateTime @updatedAt
 }

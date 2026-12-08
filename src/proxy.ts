@@ -9,6 +9,6 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Todo salvo el login y los archivos estáticos.
-  matcher: ["/((?!login|_next/static|_next/image|favicon.ico).*)"],
+  // Todo salvo el login, el comprobante público (/c/…, enlace firmado) y los archivos estáticos.
+  matcher: ["/((?!login|c/|_next/static|_next/image|favicon.ico).*)"],
 };

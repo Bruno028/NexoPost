@@ -80,7 +80,7 @@ async function ProductDetail({ params }: { params: PageProps<"/productos/[id]">[
           <h2 className="section-title mb-4">Datos del producto</h2>
           <ProductForm
             categories={categories}
-            product={{ id: product.id, sku: product.sku, name: product.name, price, cost, minStock: product.minStock, categoryId: product.categoryId }}
+            product={{ id: product.id, sku: product.sku, name: product.name, price, cost, minStock: product.minStock, ivaRate: product.ivaRate, categoryId: product.categoryId }}
           />
         </section>
         <section className="card">

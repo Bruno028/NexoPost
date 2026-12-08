@@ -15,6 +15,7 @@ type Product = {
   price: number;
   cost: number;
   minStock: number;
+  ivaRate?: number;
   categoryId: number | null;
 };
 
@@ -95,6 +96,14 @@ function Fields({
       <div>
         <label className="label" htmlFor="pf-min">Stock mínimo (alerta)</label>
         <input id="pf-min" name="minStock" type="number" inputMode="numeric" min="0" className="input" defaultValue={product?.minStock ?? 0} />
+      </div>
+      <div>
+        <label className="label" htmlFor="pf-iva">IVA</label>
+        <select id="pf-iva" name="ivaRate" className="input" defaultValue={product?.ivaRate ?? 10}>
+          <option value={10}>10% (la mayoría de los productos)</option>
+          <option value={5}>5% (canasta básica, medicamentos…)</option>
+          <option value={0}>Exenta</option>
+        </select>
       </div>
       <div>
         <label className="label" htmlFor="pf-cat">Categoría</label>

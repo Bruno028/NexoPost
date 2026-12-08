@@ -28,7 +28,9 @@ export const formatShortDate = (date: Date) => `${shortDate.format(date).replace
 export const formatTime = (date: Date) => timeOnly.format(date);
 export const formatDay = (date: Date) => dayLabel.format(date);
 
-export const PAYMENT_LABELS = { EFECTIVO: "Efectivo", TARJETA: "Tarjeta", TRANSFERENCIA: "Transferencia" } as const;
+export const PAYMENT_LABELS = { EFECTIVO: "Efectivo", TARJETA: "Tarjeta", TRANSFERENCIA: "Transferencia", QR: "Pago QR" } as const;
+export const PAYMENT_METHODS = ["EFECTIVO", "TARJETA", "TRANSFERENCIA", "QR"] as const;
+export type PaymentKey = (typeof PAYMENT_METHODS)[number];
 
 /* ---------- Fechas en la hora del comercio ---------- */
 

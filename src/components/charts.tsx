@@ -118,7 +118,7 @@ export function DailySalesChart({ data }: { data: DayPoint[] }) {
 
 /* ---------- Medios de pago (barra segmentada alta, con leyenda) ---------- */
 
-const PAY_COLORS = ["var(--color-series-1)", "var(--color-series-2)", "var(--color-series-3)"];
+const PAY_COLORS = ["var(--color-series-1)", "var(--color-series-2)", "var(--color-series-3)", "var(--color-series-4)"];
 
 export function PaymentMix({ parts }: { parts: { label: string; total: number; count: number }[] }) {
   const sum = parts.reduce((a, p) => a + p.total, 0);
