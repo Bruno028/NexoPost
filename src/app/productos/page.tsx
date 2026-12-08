@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { Barcode, Package, Search } from "lucide-react";
+import { Barcode, ChevronDown, ChevronRight, Package, Plus, ScanLine, Search } from "lucide-react";
 import type { Prisma } from "@/generated/prisma/client";
 import { requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -54,19 +54,39 @@ async function Products({ searchParams }: { searchParams: PageProps<"/productos"
     const s = p.toString();
     return s ? `/productos?${s}` : "/productos";
   };
+  const rows = products.map((p) => {
+    const price = Number(p.price), cost = Number(p.cost);
+    const margin = price > 0 ? Math.round(((price - cost) / price) * 100) : 0;
+    return {
+      id: p.id, sku: p.sku, name: p.name, price, cost, margin, stock: p.stock, minStock: p.minStock, active: p.active,
+      category: p.category?.name ?? null,
+      out: p.stock <= 0, low: p.stock <= p.minStock,
+      marginTone: margin < 0 ? "text-red-600" : margin < 15 ? "text-amber-700" : "text-emerald-700",
+    };
+  });
   const visibleFilters = (Object.keys(FILTERS) as FilterKey[]).filter((k) => isAdmin || k !== "inactivos");
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 sm:space-y-5">
       <PageHeader
         title="Productos"
-        subtitle={isAdmin ? "Precios, costos y existencias" : "Consulta precios y existencias"}
-        actions={isAdmin ? <Link href="/productos/etiquetas" className="btn-ghost"><Barcode size={15} /> Etiquetas</Link> : undefined}
+        subtitle={`${products.length} ${products.length === 1 ? "producto" : "productos"}${filter !== "todos" ? ` · ${FILTERS[filter]}` : ""}`}
+        actions={
+          isAdmin ? (
+            <>
+              <Link href="/productos/etiquetas" className="btn-ghost"><Barcode size={15} /> Etiquetas</Link>
+              <Link href="/productos/carga" className="btn"><ScanLine size={16} /> Cargar con escáner</Link>
+            </>
+          ) : undefined
+        }
       />
 
       {isAdmin && (
-        <details className="card" open={!!newCode || (products.length === 0 && !query && filter === "todos" && !categoryId)}>
-          <summary className="cursor-pointer font-semibold text-brand-700">+ Añadir producto</summary>
+        <details className="card group" open={!!newCode || (products.length === 0 && !query && filter === "todos" && !categoryId)}>
+          <summary className="flex cursor-pointer list-none items-center gap-2 font-semibold text-brand-700">
+            <Plus size={18} /> Añadir producto a mano
+            <ChevronDown size={16} className="ml-auto text-slate-400 transition group-open:rotate-180" />
+          </summary>
           {newCode && (
             <p className="mt-3 rounded-xl bg-brand-50 px-3 py-2 text-sm text-brand-800">
               Código <strong className="font-mono">{newCode}</strong> leído en la caja: completa los datos para registrarlo.
@@ -76,23 +96,25 @@ async function Products({ searchParams }: { searchParams: PageProps<"/productos"
         </details>
       )}
 
-      <div className="card space-y-3 p-4">
+      <div className="card space-y-3 p-3 sm:p-4">
         <form className="flex gap-2">
           {filter !== "todos" && <input type="hidden" name="filtro" value={filter} />}
           {categoryId && <input type="hidden" name="cat" value={categoryId} />}
-          <div className="relative flex-1">
+          <div className="relative min-w-0 flex-1">
             <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input name="q" defaultValue={query} className="input pl-9" placeholder="Buscar por nombre o SKU…" />
+            <input name="q" defaultValue={query} className="input pl-9" placeholder="Buscar por nombre o código…" enterKeyHint="search" />
           </div>
           <button className="btn-ghost">Buscar</button>
         </form>
-        <div className="flex flex-wrap gap-2">
+        {/* Dos filas de filtros que se deslizan de costado en el celular */}
+        <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 [scrollbar-width:none] sm:flex-wrap">
           {visibleFilters.map((k) => (
             <Link key={k} href={link({ filtro: k === "todos" ? undefined : k })} className={filter === k ? "chip chip-active" : "chip"}>
               {FILTERS[k]}
             </Link>
           ))}
-          <span className="mx-1 w-px bg-slate-200" />
+        </div>
+        <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 [scrollbar-width:none] sm:flex-wrap">
           <Link href={link({ cat: undefined })} className={!categoryId ? "chip chip-active" : "chip"}>Todas las categorías</Link>
           {categories.map((c) => (
             <Link key={c.id} href={link({ cat: String(c.id) })} className={categoryId === c.id ? "chip chip-active" : "chip"}>
@@ -107,26 +129,55 @@ async function Products({ searchParams }: { searchParams: PageProps<"/productos"
           Cambia la búsqueda o los filtros.
         </EmptyState>
       ) : (
-        <div className="card overflow-x-auto p-0">
-          <table className="table">
-            <thead>
-              <tr>
-                <th className="pl-5">Producto</th>
-                <th>Categoría</th>
-                <th className="text-right">Precio</th>
-                {isAdmin && <th className="text-right">Costo</th>}
-                {isAdmin && <th className="text-right">Margen</th>}
-                <th className="text-right">Stock</th>
-                <th className="pr-5">Estado</th>
-              </tr>
-            </thead>
-            <tbody>
-              {products.map((p) => {
-                const price = Number(p.price), cost = Number(p.cost);
-                const margin = price > 0 ? Math.round(((price - cost) / price) * 100) : 0;
-                const out = p.stock <= 0, low = p.stock <= p.minStock;
-                return (
-                  <tr key={p.id} className={p.active ? "" : "opacity-50"}>
+        <>
+          {/* Celular y tablet: tarjetas */}
+          <ul className="card divide-y divide-slate-100 p-0 lg:hidden">
+            {rows.map((p) => {
+              const content = (
+                <>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">{p.name}</span>
+                    <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                      <span className="font-mono">{p.sku}</span>
+                      {p.category && <span>· {p.category}</span>}
+                      {isAdmin && <span className={p.marginTone}>· margen {p.margin}%</span>}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-right">
+                    <span className="money block font-semibold">{formatMoney(p.price)}</span>
+                    <StockBadge {...p} />
+                  </span>
+                </>
+              );
+              return (
+                <li key={p.id} className={p.active ? "" : "opacity-55"}>
+                  {isAdmin ? (
+                    <Link href={`/productos/${p.id}`} className="flex items-center gap-3 px-4 py-3 active:bg-slate-50">{content}<ChevronRight size={16} className="shrink-0 text-slate-300" /></Link>
+                  ) : (
+                    <div className="flex items-center gap-3 px-4 py-3">{content}</div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+
+          {/* PC: tabla */}
+          <div className="card hidden overflow-x-auto p-0 lg:block">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th className="pl-5">Producto</th>
+                  <th>Categoría</th>
+                  <th className="text-right">Precio</th>
+                  {isAdmin && <th className="text-right">Costo</th>}
+                  {isAdmin && <th className="text-right">Margen</th>}
+                  <th className="text-right">Stock</th>
+                  <th className="pr-5">Estado</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((p) => (
+                  <tr key={p.id} className={p.active ? "" : "opacity-55"}>
                     <td className="pl-5">
                       {isAdmin ? (
                         <Link href={`/productos/${p.id}`} className="font-medium text-brand-700 hover:underline">{p.name}</Link>
@@ -135,35 +186,29 @@ async function Products({ searchParams }: { searchParams: PageProps<"/productos"
                       )}
                       <div className="font-mono text-xs text-slate-400">{p.sku}</div>
                     </td>
-                    <td className="text-slate-600">{p.category?.name ?? "—"}</td>
-                    <td className="text-right font-medium tabular-nums">{formatMoney(price)}</td>
-                    {isAdmin && <td className="text-right tabular-nums text-slate-500">{formatMoney(cost)}</td>}
-                    {isAdmin && (
-                      <td className={`text-right tabular-nums ${margin < 15 ? "text-amber-700" : "text-emerald-700"}`}>{margin}%</td>
-                    )}
+                    <td className="text-slate-600">{p.category ?? "—"}</td>
+                    <td className="money text-right font-medium">{formatMoney(p.price)}</td>
+                    {isAdmin && <td className="money text-right text-slate-500">{formatMoney(p.cost)}</td>}
+                    {isAdmin && <td className={`text-right tabular-nums ${p.marginTone}`}>{p.margin}%</td>}
                     <td className="text-right tabular-nums">
-                      <span className={out ? "font-semibold text-red-600" : low ? "font-semibold text-amber-600" : ""}>{p.stock}</span>
+                      <span className={p.out ? "font-semibold text-red-600" : p.low ? "font-semibold text-amber-600" : ""}>{p.stock}</span>
                       {isAdmin && <span className="text-xs text-slate-400"> / mín. {p.minStock}</span>}
                     </td>
-                    <td className="pr-5">
-                      {!p.active ? (
-                        <span className="badge bg-slate-100 text-slate-500">Inactivo</span>
-                      ) : out ? (
-                        <span className="badge bg-red-50 text-red-700">Agotado</span>
-                      ) : low ? (
-                        <span className="badge bg-amber-50 text-amber-700">Reponer</span>
-                      ) : (
-                        <span className="badge bg-emerald-50 text-emerald-700">Disponible</span>
-                      )}
-                    </td>
+                    <td className="pr-5"><StockBadge {...p} /></td>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          <p className="border-t border-slate-100 px-5 py-2 text-xs text-slate-500">{products.length} productos</p>
-        </div>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </div>
   );
+}
+
+function StockBadge({ active, out, low, stock }: { active: boolean; out: boolean; low: boolean; stock: number }) {
+  if (!active) return <span className="badge bg-slate-100 text-slate-500">Inactivo</span>;
+  if (out) return <span className="badge bg-red-50 text-red-700">Agotado</span>;
+  if (low) return <span className="badge bg-amber-50 text-amber-700">Quedan {stock}</span>;
+  return <span className="badge bg-emerald-50 text-emerald-700">{stock} en stock</span>;
 }

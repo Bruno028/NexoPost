@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatMoney, formatMoneyShort, plural } from "@/lib/format";
 
 // Barra con el extremo de datos redondeado (4px) y la base recta.
@@ -24,19 +24,30 @@ export type DayPoint = { day: string; label: string; total: number; count: numbe
 export function DailySalesChart({ data }: { data: DayPoint[] }) {
   const [hover, setHover] = useState<number | null>(null);
   const [showTable, setShowTable] = useState(false);
-  const W = 720, H = 220, padL = 52, padR = 8, padT = 12, padB = 26;
+  // Se dibuja con el ancho real del contenedor: así las letras quedan del mismo tamaño en celular y PC.
+  const [W, setW] = useState(720);
+  const boxRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setW(Math.max(260, Math.round(e.contentRect.width))));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const H = W < 480 ? 190 : 230, padL = 46, padR = 4, padT = 12, padB = 26;
   const plotW = W - padL - padR, plotH = H - padT - padB;
   const max = niceMax(Math.max(...data.map((d) => d.total)));
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => t * max);
+  const ticks = (W < 480 ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]).map((t) => t * max);
   const band = plotW / data.length;
-  const barW = Math.min(24, band * 0.7);
+  const barW = Math.max(3, Math.min(24, band * 0.68));
+  const labelEvery = W < 480 ? 7 : W < 800 ? 5 : 3;
   const y = (v: number) => padT + plotH - (v / max) * plotH;
   const h = hover !== null ? data[hover] : null;
 
   return (
     <div>
-      <div className="relative">
-        <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label="Ventas por día de los últimos 30 días">
+      <div className="relative" ref={boxRef}>
+        <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="block h-auto w-full touch-manipulation" role="img" aria-label="Ventas por día de los últimos 30 días">
           {ticks.map((t) => (
             <g key={t}>
               <line x1={padL} x2={W - padR} y1={y(t)} y2={y(t)} stroke="#e2e8f0" strokeWidth={1} />
@@ -51,9 +62,9 @@ export function DailySalesChart({ data }: { data: DayPoint[] }) {
             return (
               <g key={d.day}>
                 <path d={barPath(x, top, barW, padT + plotH - top)} fill="var(--color-series-1)" opacity={hover === null || hover === i ? 1 : 0.45} />
-                {(i % 5 === 0 || i === data.length - 1) && (
+                {(data.length - 1 - i) % labelEvery === 0 && (
                   <text x={x + barW / 2} y={H - 8} textAnchor="middle" className="fill-slate-500 text-[11px]">
-                    {i === data.length - 1 ? "Hoy" : d.label}
+                    {i === data.length - 1 ? "Hoy" : d.label.replace(/^[^,]+,\s*/, "").replace(".", "")}
                   </text>
                 )}
                 {/* Zona de hover más grande que la barra */}
@@ -66,6 +77,7 @@ export function DailySalesChart({ data }: { data: DayPoint[] }) {
                   onMouseEnter={() => setHover(i)}
                   onMouseLeave={() => setHover(null)}
                   onFocus={() => setHover(i)}
+                  onClick={() => setHover((v) => (v === i ? null : i))}
                   onBlur={() => setHover(null)}
                   tabIndex={0}
                   aria-label={`${d.label}: ${formatMoney(d.total)}, ${plural(d.count, "venta", "ventas")}`}
@@ -77,7 +89,7 @@ export function DailySalesChart({ data }: { data: DayPoint[] }) {
         {h && hover !== null && (
           <div
             className="pointer-events-none absolute top-0 z-10 -translate-x-1/2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs shadow-lg"
-            style={{ left: `${((padL + hover * band + band / 2) / W) * 100}%` }}
+            style={{ left: `${Math.min(85, Math.max(15, ((padL + hover * band + band / 2) / W) * 100))}%` }}
           >
             <div className="font-medium text-slate-500">{h.label}</div>
             <div className="text-sm font-bold text-slate-900">{formatMoney(h.total)}</div>
@@ -127,13 +139,15 @@ export function PaymentMix({ parts }: { parts: { label: string; total: number; c
           ) : null,
         )}
       </div>
-      <ul className="mt-3 grid gap-1.5 text-sm">
+      <ul className="mt-4 grid gap-2.5 text-sm">
         {parts.map((p, i) => (
-          <li key={p.label} className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-sm" style={{ background: PAY_COLORS[i] }} />
-            <span className="text-slate-700">{p.label}</span>
-            <span className="ml-auto font-medium tabular-nums">{formatMoney(p.total)}</span>
-            <span className="w-16 text-right text-xs text-slate-500 tabular-nums">{plural(p.count, "ticket", "tickets")}</span>
+          <li key={p.label} className="flex items-center gap-2.5">
+            <span className="h-3 w-3 shrink-0 rounded-sm" style={{ background: PAY_COLORS[i] }} />
+            <span className="min-w-0 flex-1 leading-tight">
+              <span className="block text-slate-800">{p.label}</span>
+              <span className="block text-xs text-slate-500">{plural(p.count, "ticket", "tickets")} · {Math.round((p.total / sum) * 100)}%</span>
+            </span>
+            <span className="money font-semibold">{formatMoney(p.total)}</span>
           </li>
         ))}
       </ul>
@@ -151,8 +165,8 @@ export function RankingBars({ rows, unit }: { rows: { label: string; value: numb
       {rows.map((r) => (
         <li key={r.label}>
           <div className="mb-1 flex items-baseline justify-between gap-2 text-sm">
-            <span className="truncate text-slate-700">{r.label}</span>
-            <span className="shrink-0 font-semibold tabular-nums">
+            <span className="min-w-0 truncate text-slate-700">{r.label}</span>
+            <span className="money shrink-0 font-semibold">
               {unit === "money" ? formatMoney(r.value) : `${r.value} u.`}
               {r.sub && <span className="ml-1.5 text-xs font-normal text-slate-500">{r.sub}</span>}
             </span>

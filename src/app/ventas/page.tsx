@@ -1,13 +1,13 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { Download, Printer, Receipt } from "lucide-react";
+import { ChevronDown, Download, Printer, Receipt, ShoppingCart } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
-import { formatDate, formatMoney, PAYMENT_LABELS, PERIODS, plural } from "@/lib/format";
+import { formatDate, formatMoney, formatShortDate, PAYMENT_LABELS, PERIODS, plural } from "@/lib/format";
 import { filtersToQuery, getSales, getSalesSummary, parseSalesFilters } from "@/lib/sales";
 import { SalesFilters } from "@/components/SalesFilters";
 import { VoidSaleForm } from "@/components/VoidSaleForm";
-import { EmptyState, StatusBadge } from "@/components/ui";
+import { EmptyState, PageHeader, StatusBadge } from "@/components/ui";
 import { Loading } from "@/components/Loading";
 
 export default function SalesPage({ searchParams }: PageProps<"/ventas">) {
@@ -33,51 +33,55 @@ async function Sales({ searchParams }: { searchParams: PageProps<"/ventas">["sea
 
   return (
     <div className="space-y-5">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">{isAdmin ? "Ventas" : "Mis ventas"}</h1>
-          <p className="text-sm text-slate-500">{PERIODS[filters.period]}{isAdmin ? "" : " · solo tus ventas"}</p>
-        </div>
-        <div className="flex gap-2">
-          {isAdmin && (
-            <a href={`/ventas/exportar?${filtersToQuery(filters, isAdmin)}`} className="btn-ghost">
-              <Download size={15} /> Exportar CSV
-            </a>
-          )}
-          <Link href="/ventas/nueva" className="btn">+ Nueva venta</Link>
-        </div>
-      </header>
+      <PageHeader
+        title={isAdmin ? "Ventas" : "Mis ventas"}
+        subtitle={`${PERIODS[filters.period]}${isAdmin ? "" : " · solo tus ventas"}`}
+        actions={
+          <>
+            {isAdmin && (
+              <a href={`/ventas/exportar?${filtersToQuery(filters, isAdmin)}`} className="btn-ghost">
+                <Download size={15} /> <span className="hidden sm:inline">Exportar</span> CSV
+              </a>
+            )}
+            <Link href="/ventas/nueva" className="btn"><ShoppingCart size={16} /> Nueva venta</Link>
+          </>
+        }
+      />
 
       <SalesFilters sellers={sellers} isAdmin={isAdmin} />
 
       {/* Cierre de caja del período */}
-      <section className="grid gap-4 md:grid-cols-[1.2fr_2fr]">
+      <section className="grid gap-4 lg:grid-cols-[1fr_1.6fr]">
         <div className="card">
           <div className="kpi-label">Total vendido</div>
-          <div className="mt-2 text-4xl font-bold">{formatMoney(summary.total)}</div>
-          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-500">
-            <span><strong className="text-slate-800">{summary.count}</strong> tickets</span>
-            <span>Promedio <strong className="text-slate-800">{formatMoney(avg)}</strong></span>
-            {isAdmin && <span>Ganancia <strong className="text-emerald-700">{formatMoney(summary.profit)}</strong></span>}
-            {summary.voided > 0 && <span className="text-red-600">{summary.voided} anuladas</span>}
-          </div>
+          <div className="money mt-1.5 text-3xl font-bold sm:text-4xl">{formatMoney(summary.total)}</div>
+          <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
+            <div><dt className="text-xs text-slate-500">Tickets</dt><dd className="font-semibold">{summary.count}</dd></div>
+            <div><dt className="text-xs text-slate-500">Promedio</dt><dd className="money font-semibold">{formatMoney(avg)}</dd></div>
+            {isAdmin && <div><dt className="text-xs text-slate-500">Ganancia</dt><dd className="money font-semibold text-emerald-700">{formatMoney(summary.profit)}</dd></div>}
+            {summary.voided > 0 && <div><dt className="text-xs text-slate-500">Anuladas</dt><dd className="font-semibold text-red-600">{summary.voided}</dd></div>}
+          </dl>
         </div>
         <div className="card">
           <div className="kpi-label mb-3">Cierre de caja por medio de pago</div>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid gap-2 sm:grid-cols-3 sm:gap-3">
             {(["EFECTIVO", "TARJETA", "TRANSFERENCIA"] as const).map((m) => {
               const p = summary.by_payment.find((x) => x.method === m);
               return (
-                <div key={m} className={`rounded-xl p-3 ${m === "EFECTIVO" ? "bg-emerald-50" : "bg-slate-50"}`}>
-                  <div className="text-xs text-slate-500">{PAYMENT_LABELS[m]}</div>
-                  <div className="mt-1 text-lg font-bold">{formatMoney(p?.total ?? 0)}</div>
-                  <div className="text-xs text-slate-500">{plural(p?.count ?? 0, "ticket", "tickets")}</div>
+                <div key={m} className={`flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 sm:block ${m === "EFECTIVO" ? "bg-emerald-50" : "bg-slate-50"}`}>
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-slate-700 sm:text-xs sm:font-normal sm:text-slate-500">{PAYMENT_LABELS[m]}</div>
+                    <div className="text-xs text-slate-500 sm:hidden">{plural(p?.count ?? 0, "ticket", "tickets")}</div>
+                  </div>
+                  <div className="money text-base font-bold sm:mt-1 sm:text-lg">{formatMoney(p?.total ?? 0)}</div>
+                  <div className="hidden text-xs text-slate-500 sm:block">{plural(p?.count ?? 0, "ticket", "tickets")}</div>
                 </div>
               );
             })}
           </div>
-          <p className="mt-3 text-xs text-slate-500">
-            Efectivo que debería haber en caja por estas ventas: <strong className="text-slate-800">{formatMoney(cash?.total ?? 0)}</strong>
+          <p className="mt-3 flex flex-wrap justify-between gap-x-2 rounded-xl border border-dashed border-emerald-300 px-3 py-2 text-sm">
+            <span className="text-slate-600">Efectivo que debe haber en caja</span>
+            <strong className="money">{formatMoney(cash?.total ?? 0)}</strong>
           </p>
         </div>
       </section>
@@ -95,31 +99,32 @@ async function Sales({ searchParams }: { searchParams: PageProps<"/ventas">["sea
               return (
                 <li key={s.id} id={`venta-${s.id}`}>
                   <details className="group">
-                    <summary className={`flex cursor-pointer list-none flex-wrap items-center gap-x-5 gap-y-1 px-5 py-3 hover:bg-slate-50 ${voided ? "opacity-60" : ""}`}>
-                      <span className="w-14 font-semibold">#{s.id}</span>
-                      <span className="w-36 text-sm text-slate-600">{formatDate(s.createdAt)}</span>
-                      {isAdmin && <span className="w-36 truncate text-sm text-slate-600">{s.user?.name ?? "—"}</span>}
-                      <span className="badge bg-slate-100 text-slate-700">{PAYMENT_LABELS[s.paymentMethod]}</span>
-                      <span className="text-sm text-slate-500">{units} art.</span>
-                      <StatusBadge status={s.status} />
-                      <span className={`ml-auto font-semibold tabular-nums ${voided ? "line-through" : ""}`}>{formatMoney(s.total)}</span>
+                    <summary className={`flex cursor-pointer list-none items-center gap-3 px-4 py-3 hover:bg-slate-50 sm:px-5 ${voided ? "opacity-60" : ""}`}>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="font-semibold">#{s.id}</span>
+                          {isAdmin && <span className="truncate text-sm text-slate-600">{s.user?.name ?? "—"}</span>}
+                          <StatusBadge status={s.status} />
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-500">
+                          {formatShortDate(s.createdAt)} · {PAYMENT_LABELS[s.paymentMethod]} · {plural(units, "artículo", "artículos")}
+                        </div>
+                      </div>
+                      <span className={`money font-semibold ${voided ? "line-through" : ""}`}>{formatMoney(s.total)}</span>
+                      <ChevronDown size={16} className="shrink-0 text-slate-400 transition group-open:rotate-180" />
                     </summary>
-                    <div className="space-y-3 bg-slate-50/60 px-5 pb-4 pt-1">
-                      <table className="table">
-                        <thead>
-                          <tr><th>Producto</th><th className="text-right">Cant.</th><th className="text-right">Precio</th><th className="text-right">Subtotal</th></tr>
-                        </thead>
-                        <tbody>
-                          {s.items.map((i) => (
-                            <tr key={i.id}>
-                              <td>{i.product.name}</td>
-                              <td className="text-right tabular-nums">{i.quantity}</td>
-                              <td className="text-right tabular-nums">{formatMoney(i.unitPrice)}</td>
-                              <td className="text-right tabular-nums">{formatMoney(i.subtotal)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                    <div className="space-y-3 bg-slate-50/60 px-4 pb-4 pt-1 sm:px-5">
+                      <ul className="divide-y divide-slate-200/70 text-sm">
+                        {s.items.map((i) => (
+                          <li key={i.id} className="flex items-baseline justify-between gap-3 py-1.5">
+                            <span className="min-w-0">
+                              <span className="block">{i.product.name}</span>
+                              <span className="block text-xs text-slate-500">{i.quantity} × {formatMoney(i.unitPrice)}</span>
+                            </span>
+                            <span className="money font-medium">{formatMoney(i.subtotal)}</span>
+                          </li>
+                        ))}
+                      </ul>
                       {voided && (
                         <p className="text-sm text-red-700">
                           Anulada {s.voidedAt ? formatDate(s.voidedAt) : ""} · Motivo: {s.voidReason}

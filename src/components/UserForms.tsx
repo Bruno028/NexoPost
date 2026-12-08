@@ -7,7 +7,7 @@ import { FormMessage } from "@/components/FormMessage";
 export function CreateUserForm() {
   const [state, formAction, pending] = useActionState<FormState, FormData>(createUser, {});
   return (
-    <form action={formAction} key={state.ok} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+    <form action={formAction} key={state.ok} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <div>
         <label className="label">Nombre</label>
         <input name="name" className="input" placeholder="Ana Rojas" required />
@@ -27,7 +27,7 @@ export function CreateUserForm() {
           <option value="ADMIN">Dueño / administrador</option>
         </select>
       </div>
-      <div className="flex items-center gap-3 sm:col-span-2 lg:col-span-4">
+      <div className="flex flex-wrap items-center gap-3 sm:col-span-2 xl:col-span-4">
         <button className="btn" disabled={pending}>{pending ? "Creando…" : "Crear usuario"}</button>
         <FormMessage state={state} />
       </div>
@@ -38,10 +38,10 @@ export function CreateUserForm() {
 export function ResetPasswordForm({ userId }: { userId: number }) {
   const [state, formAction, pending] = useActionState<FormState, FormData>(resetPassword.bind(null, userId), {});
   return (
-    <form action={formAction} key={state.ok} className="flex items-center gap-2">
-      <input name="password" type="text" className="input w-36 py-1" placeholder="Nueva (mín. 8)" minLength={8} autoComplete="off" required />
-      <button className="btn-ghost" disabled={pending}>Cambiar</button>
-      <FormMessage state={state} />
+    <form action={formAction} key={state.ok} className="flex flex-wrap items-center gap-2">
+      <input name="password" type="text" className="input min-w-0 flex-1" placeholder="mín. 8 caracteres" minLength={8} autoComplete="off" required />
+      <button className="btn-ghost py-2" disabled={pending}>{pending ? "…" : "Cambiar"}</button>
+      <div className="w-full empty:hidden"><FormMessage state={state} /></div>
     </form>
   );
 }

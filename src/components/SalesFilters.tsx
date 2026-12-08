@@ -21,8 +21,8 @@ export function SalesFilters({ sellers, isAdmin }: { sellers: { id: number; name
   }
 
   return (
-    <div className="card flex flex-wrap items-end gap-3 p-4">
-      <div className="flex flex-wrap gap-1.5">
+    <div className="card flex flex-col gap-3 p-3 sm:p-4 lg:flex-row lg:flex-wrap lg:items-end">
+      <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none] lg:flex-wrap lg:overflow-visible">
         {Object.entries(PERIODS).map(([key, label]) => (
           <Link
             key={key}
@@ -36,7 +36,7 @@ export function SalesFilters({ sellers, isAdmin }: { sellers: { id: number; name
       </div>
 
       {period === "rango" && (
-        <div className="flex items-end gap-2">
+        <div className="grid grid-cols-2 gap-2 lg:flex lg:items-end">
           <div>
             <label className="label">Desde</label>
             <input
@@ -58,7 +58,7 @@ export function SalesFilters({ sellers, isAdmin }: { sellers: { id: number; name
         </div>
       )}
 
-      <div className="ml-auto flex flex-wrap items-end gap-2">
+      <div className="grid grid-cols-2 gap-2 lg:ml-auto lg:flex lg:items-end">
         {isAdmin && (
           <div>
             <label className="label">Vendedor</label>

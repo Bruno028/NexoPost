@@ -187,6 +187,71 @@ export async function addStockMovement(productId: number, _: FormState, formData
   });
 }
 
+/* ---------- Carga rápida con escáner (solo dueño) ---------- */
+
+export type QuickProduct = { id: number; sku: string; name: string; price: number; stock: number; active: boolean };
+type QuickResult = { error?: string; product?: QuickProduct };
+
+const toQuick = (p: { id: number; sku: string; name: string; price: unknown; stock: number; active: boolean }): QuickProduct => ({
+  id: p.id, sku: p.sku, name: p.name, price: Number(p.price), stock: p.stock, active: p.active,
+});
+
+async function quickGuard(fn: () => Promise<QuickResult>): Promise<QuickResult> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof AuthError) return { error: e.message };
+    throw e;
+  }
+}
+
+const quickSchema = z.object({
+  sku: z.string().trim().min(1, "Falta el código").max(64),
+  name: z.string().trim().min(1, "Escribe el nombre").max(120),
+  price: z.coerce.number().min(0, "El precio no puede ser negativo").max(1e9),
+  cost: z.coerce.number().min(0, "El costo no puede ser negativo").max(1e9).default(0),
+  stock: z.coerce.number().int().min(0, "El stock no puede ser negativo").max(1_000_000),
+  categoryId: z.number().int().positive().nullable().optional(),
+});
+
+export async function quickCreateProduct(input: z.input<typeof quickSchema>): Promise<QuickResult> {
+  return quickGuard(async () => {
+    await actionUser("ADMIN");
+    const parsed = quickSchema.safeParse(input);
+    if (!parsed.success) return { error: parsed.error.issues[0].message };
+    const { categoryId, ...data } = parsed.data;
+    try {
+      const p = await prisma.product.create({
+        data: {
+          ...data,
+          categoryId: categoryId ?? null,
+          minStock: Math.min(5, Math.max(1, Math.round(data.stock / 4))),
+          movements: data.stock > 0 ? { create: { type: "ENTRADA", quantity: data.stock, note: "Carga con escáner" } } : undefined,
+        },
+      });
+      refreshAll();
+      return { product: toQuick(p) };
+    } catch (e) {
+      if (isUniqueError(e)) return { error: "Ese código ya está registrado" };
+      throw e;
+    }
+  });
+}
+
+export async function quickAddStock(productId: number, quantity: number): Promise<QuickResult> {
+  return quickGuard(async () => {
+    await actionUser("ADMIN");
+    if (!Number.isInteger(productId) || !Number.isInteger(quantity) || quantity <= 0 || quantity > 100_000)
+      return { error: "Cantidad no válida" };
+    const [p] = await prisma.$transaction([
+      prisma.product.update({ where: { id: productId }, data: { stock: { increment: quantity }, active: true } }),
+      prisma.stockMovement.create({ data: { productId, type: "ENTRADA", quantity, note: "Carga con escáner" } }),
+    ]);
+    refreshAll();
+    return { product: toQuick(p) };
+  });
+}
+
 /* ---------- Categorías (solo dueño) ---------- */
 
 export async function createCategory(_: FormState, formData: FormData): Promise<FormState> {

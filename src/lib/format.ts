@@ -6,8 +6,8 @@ export const PRICE_STEP = "1"; // paso de los campos de precio (usa "0.01" para 
 
 const money = new Intl.NumberFormat(LOCALE, { style: "currency", currency: CURRENCY, maximumFractionDigits: 0 });
 const number = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 0 });
-const dateTime = new Intl.DateTimeFormat(LOCALE, { dateStyle: "short", timeStyle: "short", timeZone: TIME_ZONE });
-const timeOnly = new Intl.DateTimeFormat(LOCALE, { timeStyle: "short", timeZone: TIME_ZONE });
+const dateTime = new Intl.DateTimeFormat(LOCALE, { dateStyle: "short", timeStyle: "short", timeZone: TIME_ZONE, hourCycle: "h23" });
+const timeOnly = new Intl.DateTimeFormat(LOCALE, { timeStyle: "short", timeZone: TIME_ZONE, hourCycle: "h23" });
 const dayLabel = new Intl.DateTimeFormat(LOCALE, { weekday: "short", day: "numeric", month: "short", timeZone: TIME_ZONE });
 
 type Numeric = number | string | { toString(): string };
@@ -22,6 +22,9 @@ export function formatMoneyShort(value: Numeric) {
   return number.format(n);
 }
 export const formatDate = (date: Date) => dateTime.format(date);
+// Corta: "8 dic · 12:04" (para listas en pantallas chicas)
+const shortDate = new Intl.DateTimeFormat(LOCALE, { timeZone: TIME_ZONE, day: "numeric", month: "short" });
+export const formatShortDate = (date: Date) => `${shortDate.format(date).replace(".", "")} · ${timeOnly.format(date)}`;
 export const formatTime = (date: Date) => timeOnly.format(date);
 export const formatDay = (date: Date) => dayLabel.format(date);
 

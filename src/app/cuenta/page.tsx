@@ -1,5 +1,6 @@
 import { Suspense } from "react";
-import { Store, ShieldCheck } from "lucide-react";
+import { LogOut, Store, ShieldCheck } from "lucide-react";
+import { logout } from "@/lib/actions";
 import { getBusiness } from "@/lib/business";
 import { BusinessForm } from "@/components/BusinessForm";
 import { requireUser } from "@/lib/auth";
@@ -20,7 +21,13 @@ async function Account() {
   const business = user.role === "ADMIN" ? await getBusiness() : null;
   return (
     <div className="space-y-6">
-      <PageHeader title={business ? "Mi cuenta y comercio" : "Mi cuenta"} subtitle={`${user.name} · usuario “${user.username}”`} />
+      <PageHeader title={business ? "Mi cuenta y comercio" : "Mi cuenta"} subtitle={`${user.name} · usuario “${user.username}”`}
+        actions={
+          <form action={logout}>
+            <button className="btn-ghost text-red-600"><LogOut size={15} /> Cerrar sesión</button>
+          </form>
+        }
+      />
       {business && (
         <section className="card">
           <h2 className="mb-1 flex items-center gap-2 font-semibold"><Store size={18} className="text-brand-600" /> Datos del comercio</h2>
