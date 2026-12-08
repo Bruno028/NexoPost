@@ -1,33 +1,39 @@
+import { LogOut } from "lucide-react";
 import { readSession } from "@/lib/session";
 import { logout } from "@/lib/actions";
-import { NavLinks } from "@/components/NavLinks";
+import { NavLinks, type NavIcon } from "@/components/NavLinks";
 
-const ADMIN_LINKS = [
-  { href: "/", label: "Resumen" },
-  { href: "/ventas/nueva", label: "Nueva venta" },
-  { href: "/ventas", label: "Ventas" },
-  { href: "/productos", label: "Productos" },
-  { href: "/categorias", label: "Categorías" },
-  { href: "/usuarios", label: "Usuarios" },
+type NavItem = { href: string; label: string; icon: NavIcon };
+
+const ADMIN_LINKS: NavItem[] = [
+  { href: "/", label: "Resumen", icon: "resumen" },
+  { href: "/ventas/nueva", label: "Caja", icon: "caja" },
+  { href: "/ventas", label: "Ventas", icon: "ventas" },
+  { href: "/productos", label: "Productos", icon: "productos" },
+  { href: "/categorias", label: "Categorías", icon: "categorias" },
+  { href: "/usuarios", label: "Usuarios", icon: "usuarios" },
 ];
 
-const EMPLOYEE_LINKS = [
-  { href: "/ventas/nueva", label: "Nueva venta" },
-  { href: "/ventas", label: "Mis ventas" },
-  { href: "/productos", label: "Productos" },
+const EMPLOYEE_LINKS: NavItem[] = [
+  { href: "/ventas/nueva", label: "Caja", icon: "caja" },
+  { href: "/ventas", label: "Mis ventas", icon: "ventas" },
+  { href: "/productos", label: "Productos", icon: "productos" },
 ];
 
 function Brand() {
   return (
-    <div className="px-5 py-4 text-xl font-bold tracking-tight">
-      Nexo<span className="text-sky-300">Post</span>
+    <div className="flex items-center gap-2 px-5 py-5">
+      <div className="grid h-8 w-8 place-items-center rounded-lg bg-brand-500 text-sm font-black">N</div>
+      <div className="text-lg font-bold tracking-tight">
+        Nexo<span className="text-sky-300">Post</span>
+      </div>
     </div>
   );
 }
 
 export function NavShell() {
   return (
-    <nav className="bg-brand-900 text-white md:w-56 md:shrink-0">
+    <nav className="bg-brand-950 text-white md:sticky md:top-0 md:h-screen md:w-60 md:shrink-0">
       <Brand />
     </nav>
   );
@@ -38,18 +44,22 @@ export async function Nav() {
   const user = await readSession();
   if (!user) return null;
   const isAdmin = user.role === "ADMIN";
+  const initials = user.name.replace(/\(.*\)/, "").trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 
   return (
-    <nav className="flex flex-col bg-brand-900 text-white md:w-56 md:shrink-0">
+    <nav className="no-print flex flex-col bg-brand-950 text-white md:sticky md:top-0 md:h-screen md:w-60 md:shrink-0">
       <Brand />
       <NavLinks links={isAdmin ? ADMIN_LINKS : EMPLOYEE_LINKS} />
-      <div className="mt-auto flex items-center gap-3 border-t border-white/10 px-5 py-3 text-sm md:flex-col md:items-start md:gap-1">
-        <div>
-          <div className="font-medium">{user.name}</div>
-          <div className="text-xs text-white/60">{isAdmin ? "Dueño" : "Empleado"}</div>
+      <div className="mt-auto flex items-center gap-3 border-t border-white/10 px-4 py-3 md:px-5 md:py-4">
+        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/15 text-xs font-bold">{initials}</div>
+        <div className="min-w-0 flex-1 text-sm">
+          <div className="truncate font-medium">{user.name}</div>
+          <div className="text-xs text-white/60">{isAdmin ? "Dueño" : "Vendedor"}</div>
         </div>
-        <form action={logout} className="ml-auto md:ml-0">
-          <button className="text-xs text-white/70 underline hover:text-white">Cerrar sesión</button>
+        <form action={logout}>
+          <button className="rounded-lg p-2 text-white/60 hover:bg-white/10 hover:text-white" title="Cerrar sesión" aria-label="Cerrar sesión">
+            <LogOut size={18} />
+          </button>
         </form>
       </div>
     </nav>

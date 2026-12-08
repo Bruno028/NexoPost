@@ -16,7 +16,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <Suspense fallback={<NavShell />}>
             <Nav />
           </Suspense>
-          <main className="flex-1 p-4 md:p-8">{children}</main>
+          <main className="min-w-0 flex-1 p-4 md:p-8">
+            <div className="mx-auto max-w-7xl">{children}</div>
+          </main>
         </div>
       </body>
     </html>

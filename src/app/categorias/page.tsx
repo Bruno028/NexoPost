@@ -8,7 +8,7 @@ import { Loading } from "@/components/Loading";
 export default function CategoriesPage() {
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold">Categorías</h1>
+      <h1 className="text-2xl font-bold tracking-tight">Categorías</h1>
       <Suspense fallback={<Loading />}>
         <div className="card mb-6"><CategoryForm /></div>
         <CategoryList />

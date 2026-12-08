@@ -8,7 +8,7 @@ import { Loading } from "@/components/Loading";
 export default function UsersPage() {
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold">Usuarios</h1>
+      <h1 className="text-2xl font-bold tracking-tight">Usuarios</h1>
       <Suspense fallback={<Loading />}>
         <Users />
       </Suspense>

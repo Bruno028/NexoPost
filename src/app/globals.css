@@ -1,26 +1,45 @@
 @import "tailwindcss";
 
 @theme {
-  --color-brand-50: #eef6ff;
-  --color-brand-100: #d9eaff;
-  --color-brand-600: #1f5fd1;
-  --color-brand-700: #1a4fae;
-  --color-brand-900: #142c5c;
+  --color-brand-50: #eef5ff;
+  --color-brand-100: #d9e9ff;
+  --color-brand-200: #b6d4ff;
+  --color-brand-500: #257de0;
+  --color-brand-600: #1f66c4;
+  --color-brand-700: #1a529e;
+  --color-brand-900: #0f2550;
+  --color-brand-950: #0a1a3a;
+
+  /* Gráficos (paleta validada: azul, naranja, aguamarina) */
+  --color-series-1: #257de0;
+  --color-series-2: #f47230;
+  --color-series-3: #00b894;
 }
 
 body {
-  @apply bg-slate-50 text-slate-900;
+  @apply bg-slate-100/70 text-slate-900;
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
 @layer components {
-  .card { @apply rounded-xl border border-slate-200 bg-white p-5 shadow-sm; }
-  .input { @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100; }
+  .card { @apply rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm; }
+  .input { @apply w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-100; }
   .label { @apply mb-1 block text-xs font-medium text-slate-600; }
-  .btn { @apply inline-flex items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50; }
-  .btn-ghost { @apply inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-100; }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-xl bg-brand-500 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-600 active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50; }
+  .btn-ghost { @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 active:scale-[.98] disabled:opacity-50; }
+  .btn-danger { @apply inline-flex items-center justify-center gap-1.5 rounded-xl bg-red-600 px-3 py-1.5 text-sm font-semibold text-white transition hover:bg-red-700 disabled:opacity-50; }
+  .chip { @apply inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 transition hover:border-brand-500; }
+  .chip-active { @apply border-brand-500 bg-brand-500 text-white hover:border-brand-600; }
   .table { @apply w-full text-left text-sm; }
   .table th { @apply border-b border-slate-200 px-3 py-2 text-xs font-medium uppercase tracking-wide text-slate-500; }
-  .table td { @apply border-b border-slate-100 px-3 py-2; }
-  .badge { @apply inline-block rounded-full px-2 py-0.5 text-xs font-medium; }
+  .table td { @apply border-b border-slate-100 px-3 py-2.5; }
+  .badge { @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium; }
+  .kpi-label { @apply text-xs font-medium uppercase tracking-wide text-slate-500; }
+}
+
+/* Ticket de impresión: solo se imprime el ticket */
+@media print {
+  body { background: white; }
+  nav, .no-print { display: none !important; }
+  main { padding: 0 !important; }
 }

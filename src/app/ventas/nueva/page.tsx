@@ -1,36 +1,47 @@
 import { Suspense } from "react";
-import { requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { requireUser } from "@/lib/auth";
+import { dayAndMonthStart } from "@/lib/format";
 import { PosTerminal } from "@/components/PosTerminal";
 import { Loading } from "@/components/Loading";
 
 export default function NewSalePage() {
   return (
-    <div className="space-y-6">
-      <h1 className="text-2xl font-bold">Nueva venta</h1>
-      <Suspense fallback={<Loading />}>
-        <Terminal />
-      </Suspense>
-    </div>
+    <Suspense fallback={<Loading rows={2} />}>
+      <Terminal />
+    </Suspense>
   );
 }
 
 async function Terminal() {
-  await requireUser();
-  const products = await prisma.product.findMany({
-    where: { active: true },
-    orderBy: { name: "asc" },
-    select: { id: true, sku: true, name: true, price: true, stock: true, category: { select: { name: true } } },
-  });
+  const user = await requireUser();
+  const { startOfDay } = dayAndMonthStart();
+
+  const [products, categories, [today]] = await Promise.all([
+    prisma.product.findMany({
+      where: { active: true },
+      orderBy: { name: "asc" },
+      select: { id: true, sku: true, name: true, price: true, stock: true, minStock: true, categoryId: true },
+    }),
+    prisma.category.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    prisma.$queryRaw<{ count: number; total: string }[]>`
+      SELECT COUNT(*)::int AS count, COALESCE(SUM(total), 0)::text AS total FROM "Sale"
+      WHERE "userId" = ${user.id}::int AND status = 'COMPLETADA' AND "createdAt" >= ${startOfDay}`,
+  ]);
+
   return (
     <PosTerminal
+      seller={user.name}
+      today={{ count: today.count, total: Number(today.total) }}
+      categories={categories}
       products={products.map((p) => ({
         id: p.id,
         sku: p.sku,
         name: p.name,
         price: Number(p.price),
         stock: p.stock,
-        category: p.category?.name ?? null,
+        low: p.stock <= p.minStock,
+        categoryId: p.categoryId,
       }))}
     />
   );

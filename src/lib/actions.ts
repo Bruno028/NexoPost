@@ -185,7 +185,7 @@ const saleSchema = z.object({
 export async function createSale(input: {
   paymentMethod: PaymentMethod;
   items: { productId: number; quantity: number }[];
-}): Promise<{ error?: string; saleId?: number }> {
+}): Promise<{ error?: string; saleId?: number; total?: number }> {
   let user;
   try {
     user = await actionUser();
@@ -205,7 +205,7 @@ export async function createSale(input: {
   // Toda la venta en UNA sentencia SQL (un solo viaje a la base de datos) y atómica:
   // si algún producto no tiene stock, la sentencia falla a propósito y no se guarda nada.
   try {
-    const [row] = await prisma.$queryRaw<{ sale_id: number }[]>`
+    const [row] = await prisma.$queryRaw<{ sale_id: number; total: string }[]>`
       WITH input AS (
         SELECT * FROM unnest(${ids}::int[], ${quantities}::int[]) AS t(product_id, qty)
       ),
@@ -213,16 +213,16 @@ export async function createSale(input: {
         UPDATE "Product" p SET stock = p.stock - i.qty, "updatedAt" = now()
         FROM input i
         WHERE p.id = i.product_id AND p.active AND p.stock >= i.qty
-        RETURNING p.id, p.price, i.qty
+        RETURNING p.id, p.price, p.cost, i.qty
       ),
       sale AS (
         INSERT INTO "Sale" (total, "paymentMethod", "userId")
         SELECT COALESCE(SUM(price * qty), 0), ${parsed.data.paymentMethod}::text::"PaymentMethod", ${user.id}::int FROM upd
-        RETURNING id
+        RETURNING id, total
       ),
       items AS (
-        INSERT INTO "SaleItem" ("saleId", "productId", quantity, "unitPrice", subtotal)
-        SELECT sale.id, upd.id, upd.qty, upd.price, upd.price * upd.qty FROM sale, upd
+        INSERT INTO "SaleItem" ("saleId", "productId", quantity, "unitPrice", "unitCost", subtotal)
+        SELECT sale.id, upd.id, upd.qty, upd.price, upd.cost, upd.price * upd.qty FROM sale, upd
       ),
       mov AS (
         INSERT INTO "StockMovement" ("productId", type, quantity, note)
@@ -231,9 +231,10 @@ export async function createSale(input: {
       SELECT CASE
         WHEN (SELECT count(*) FROM upd) = ${ids.length}::int THEN (SELECT id FROM sale)
         ELSE ('NEXOPOST_SIN_STOCK' || (SELECT count(*) FROM upd))::int
-      END AS sale_id`;
+      END AS sale_id,
+      (SELECT total::text FROM sale) AS total`;
     refreshAll();
-    return { saleId: Number(row.sale_id) };
+    return { saleId: Number(row.sale_id), total: Number(row.total) };
   } catch (e) {
     if (!String(e).includes("NEXOPOST_SIN_STOCK")) throw e;
     // Solo en caso de error: averigua qué producto no alcanza para dar un mensaje claro.
@@ -245,6 +246,36 @@ export async function createSale(input: {
         : "Algún producto ya no está disponible",
     };
   }
+}
+
+// Anular una venta (solo dueño): la marca como anulada y devuelve el stock, todo en una sentencia.
+export async function voidSale(id: number, _: FormState, formData: FormData): Promise<FormState> {
+  return guarded(async () => {
+    await actionUser("ADMIN");
+    const reason = String(formData.get("reason") ?? "").trim();
+    if (!reason) return { error: "Indica el motivo de la anulación" };
+    const rows = await prisma.$queryRaw<{ id: number }[]>`
+      WITH s AS (
+        UPDATE "Sale" SET status = 'ANULADA', "voidedAt" = now(), "voidReason" = ${reason}::text
+        WHERE id = ${id}::int AND status = 'COMPLETADA'
+        RETURNING id
+      ),
+      it AS (
+        SELECT i."productId", SUM(i.quantity)::int AS qty FROM "SaleItem" i JOIN s ON s.id = i."saleId"
+        GROUP BY i."productId"
+      ),
+      upd AS (
+        UPDATE "Product" p SET stock = p.stock + it.qty, "updatedAt" = now() FROM it WHERE p.id = it."productId"
+      ),
+      mov AS (
+        INSERT INTO "StockMovement" ("productId", type, quantity, note)
+        SELECT it."productId", 'ANULACION', it.qty, 'Anulación venta #' || ${id}::int || ': ' || ${reason}::text FROM it
+      )
+      SELECT id FROM s`;
+    if (rows.length === 0) return { error: "La venta ya estaba anulada" };
+    refreshAll();
+    return { ok: `Venta #${id} anulada y stock devuelto` };
+  });
 }
 
 /* ---------- Usuarios (solo dueño) ---------- */

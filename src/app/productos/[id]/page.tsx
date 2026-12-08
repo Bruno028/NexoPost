@@ -44,7 +44,7 @@ async function ProductDetail({ params }: { params: PageProps<"/productos/[id]">[
   return (
     <>
       <header className="flex flex-wrap items-center gap-4">
-        <h1 className="text-2xl font-bold">{product.name}</h1>
+        <h1 className="text-2xl font-bold tracking-tight">{product.name}</h1>
         <span className="font-mono text-sm text-slate-500">{product.sku}</span>
         <form action={toggleProductActive.bind(null, product.id)} className="ml-auto">
           <button className="btn-ghost">{product.active ? "Desactivar" : "Reactivar"}</button>

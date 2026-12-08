@@ -1,147 +1,205 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { AlertTriangle, Boxes, Coins, Receipt, TrendingUp } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth";
-import { dayAndMonthStart, formatDate, formatMoney } from "@/lib/format";
+import { addLocalDays, dayAndMonthStart, formatDate, formatDay, formatMoney, PAYMENT_LABELS, TIME_ZONE } from "@/lib/format";
+import { DailySalesChart, PaymentMix, RankingBars } from "@/components/charts";
+import { PageHeader, Stat } from "@/components/ui";
 import { Loading } from "@/components/Loading";
 
 export default function DashboardPage() {
   return (
-    <div className="space-y-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">Resumen</h1>
-        <Link href="/ventas/nueva" className="btn">
-          + Nueva venta
-        </Link>
-      </header>
-      <Suspense fallback={<Loading />}>
-        <Dashboard />
-      </Suspense>
-    </div>
+    <Suspense fallback={<Loading />}>
+      <Dashboard />
+    </Suspense>
   );
 }
 
-type DashboardData = {
-  today_total: string;
-  today_count: number;
-  month_total: string;
-  month_count: number;
-  product_count: number;
-  inventory_value: string;
+type Data = {
+  today_total: string; today_count: number; yesterday_total: string;
+  month_total: string; month_count: number; month_profit: string;
+  product_count: number; inventory_value: string;
+  daily: { day: string; total: string; count: number }[];
+  payments: { method: "EFECTIVO" | "TARJETA" | "TRANSFERENCIA"; total: string; count: number }[];
+  sellers: { name: string; total: string; count: number }[];
+  top: { name: string; qty: number; total: string }[];
   low_stock: { id: number; name: string; stock: number; minStock: number }[];
-  recent: { id: number; total: string; createdAt: string; items: number; seller: string | null }[];
-  top_month: { name: string; qty: number }[];
+  recent: { id: number; total: string; createdAt: string; seller: string | null; method: "EFECTIVO" | "TARJETA" | "TRANSFERENCIA" }[];
 };
 
 async function Dashboard() {
-  await requireAdmin();
+  const user = await requireAdmin();
   const { startOfDay, startOfMonth } = dayAndMonthStart();
+  const yesterday = addLocalDays(startOfDay, -1);
+  const from30 = addLocalDays(startOfDay, -29);
 
-  // Todo el resumen en UNA consulta: un solo viaje a la base de datos en lugar de seis.
-  const [d] = await prisma.$queryRaw<DashboardData[]>`
+  // Todo el resumen en UNA consulta (un solo viaje a la base). Las ventas anuladas no cuentan.
+  const [d] = await prisma.$queryRaw<Data[]>`
+    WITH ok AS (SELECT * FROM "Sale" WHERE status = 'COMPLETADA'),
+    month_items AS (
+      SELECT i.* FROM "SaleItem" i JOIN ok s ON s.id = i."saleId" WHERE s."createdAt" >= ${startOfMonth}
+    )
     SELECT
-      (SELECT COALESCE(SUM(total), 0)::text FROM "Sale" WHERE "createdAt" >= ${startOfDay}) AS today_total,
-      (SELECT COUNT(*)::int FROM "Sale" WHERE "createdAt" >= ${startOfDay}) AS today_count,
-      (SELECT COALESCE(SUM(total), 0)::text FROM "Sale" WHERE "createdAt" >= ${startOfMonth}) AS month_total,
-      (SELECT COUNT(*)::int FROM "Sale" WHERE "createdAt" >= ${startOfMonth}) AS month_count,
+      (SELECT COALESCE(SUM(total), 0)::text FROM ok WHERE "createdAt" >= ${startOfDay}) AS today_total,
+      (SELECT COUNT(*)::int FROM ok WHERE "createdAt" >= ${startOfDay}) AS today_count,
+      (SELECT COALESCE(SUM(total), 0)::text FROM ok WHERE "createdAt" >= ${yesterday} AND "createdAt" < ${startOfDay}) AS yesterday_total,
+      (SELECT COALESCE(SUM(total), 0)::text FROM ok WHERE "createdAt" >= ${startOfMonth}) AS month_total,
+      (SELECT COUNT(*)::int FROM ok WHERE "createdAt" >= ${startOfMonth}) AS month_count,
+      (SELECT COALESCE(SUM(subtotal - "unitCost" * quantity), 0)::text FROM month_items) AS month_profit,
       (SELECT COUNT(*)::int FROM "Product" WHERE active) AS product_count,
       (SELECT COALESCE(SUM(cost * stock), 0)::text FROM "Product" WHERE active) AS inventory_value,
+      (SELECT json_agg(x ORDER BY x.day) FROM (
+        SELECT g.day::text AS day, COALESCE(SUM(s.total), 0)::text AS total, COUNT(s.id)::int AS count
+        FROM generate_series((${from30}::timestamptz AT TIME ZONE ${TIME_ZONE})::date,
+                             (${startOfDay}::timestamptz AT TIME ZONE ${TIME_ZONE})::date, interval '1 day') AS g(day)
+        LEFT JOIN ok s ON ((s."createdAt" AT TIME ZONE 'UTC') AT TIME ZONE ${TIME_ZONE})::date = g.day::date
+        GROUP BY g.day) x) AS daily,
+      (SELECT COALESCE(json_agg(x), '[]') FROM (
+        SELECT "paymentMethod" AS method, SUM(total)::text AS total, COUNT(*)::int AS count
+        FROM ok WHERE "createdAt" >= ${startOfMonth} GROUP BY "paymentMethod") x) AS payments,
+      (SELECT COALESCE(json_agg(x ORDER BY x.total::numeric DESC), '[]') FROM (
+        SELECT COALESCE(u.name, 'Sin vendedor') AS name, SUM(s.total)::text AS total, COUNT(*)::int AS count
+        FROM ok s LEFT JOIN "User" u ON u.id = s."userId"
+        WHERE s."createdAt" >= ${startOfMonth} GROUP BY u.name) x) AS sellers,
+      (SELECT COALESCE(json_agg(x), '[]') FROM (
+        SELECT p.name, SUM(i.quantity)::int AS qty, SUM(i.subtotal)::text AS total
+        FROM month_items i JOIN "Product" p ON p.id = i."productId"
+        GROUP BY p.name ORDER BY qty DESC LIMIT 5) x) AS top,
       (SELECT COALESCE(json_agg(x), '[]') FROM (
         SELECT id, name, stock, "minStock" FROM "Product"
-        WHERE active AND stock <= "minStock" ORDER BY stock ASC, name LIMIT 10) x) AS low_stock,
+        WHERE active AND stock <= "minStock" ORDER BY stock ASC, name LIMIT 8) x) AS low_stock,
       (SELECT COALESCE(json_agg(x), '[]') FROM (
-        SELECT s.id, s.total::text AS total, s."createdAt" AT TIME ZONE 'UTC' AS "createdAt",
-          (SELECT COUNT(*)::int FROM "SaleItem" i WHERE i."saleId" = s.id) AS items, u.name AS seller
-        FROM "Sale" s LEFT JOIN "User" u ON u.id = s."userId"
-        ORDER BY s."createdAt" DESC LIMIT 6) x) AS recent,
-      (SELECT COALESCE(json_agg(x), '[]') FROM (
-        SELECT p.name, SUM(i.quantity)::int AS qty FROM "SaleItem" i
-        JOIN "Sale" s ON s.id = i."saleId" JOIN "Product" p ON p.id = i."productId"
-        WHERE s."createdAt" >= ${startOfMonth}
-        GROUP BY p.name ORDER BY qty DESC LIMIT 5) x) AS top_month`;
+        SELECT s.id, s.total::text AS total, s."createdAt" AT TIME ZONE 'UTC' AS "createdAt", u.name AS seller, s."paymentMethod" AS method
+        FROM ok s LEFT JOIN "User" u ON u.id = s."userId"
+        ORDER BY s."createdAt" DESC LIMIT 6) x) AS recent`;
 
-  const stats = [
-    { label: "Ventas de hoy", value: formatMoney(d.today_total), sub: `${d.today_count} tickets` },
-    { label: "Ventas del mes", value: formatMoney(d.month_total), sub: `${d.month_count} tickets` },
-    { label: "Productos activos", value: String(d.product_count), sub: `${d.low_stock.length} con stock bajo` },
-    { label: "Valor del inventario", value: formatMoney(d.inventory_value), sub: "a precio de costo" },
-  ];
+  const todayTotal = Number(d.today_total);
+  const yesterdayTotal = Number(d.yesterday_total);
+  const monthTotal = Number(d.month_total);
+  const profit = Number(d.month_profit);
+  const diff = yesterdayTotal > 0 ? Math.round(((todayTotal - yesterdayTotal) / yesterdayTotal) * 100) : null;
+  const daily = d.daily.map((p) => {
+    const [y, m, day] = p.day.slice(0, 10).split("-").map(Number);
+    return { day: p.day, label: formatDay(new Date(Date.UTC(y, m - 1, day, 15))), total: Number(p.total), count: p.count };
+  });
+  const firstName = user.name.replace(/\(.*\)/, "").trim().split(" ")[0];
 
   return (
-    <>
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {stats.map((s) => (
-          <div key={s.label} className="card">
-            <div className="text-xs font-medium uppercase tracking-wide text-slate-500">{s.label}</div>
-            <div className="mt-2 text-2xl font-bold tabular-nums">{s.value}</div>
-            <div className="mt-1 text-xs text-slate-500">{s.sub}</div>
+    <div className="space-y-6">
+      <PageHeader
+        title={`Hola, ${firstName}`}
+        subtitle="Así va tu negocio"
+        actions={<Link href="/ventas/nueva" className="btn">+ Nueva venta</Link>}
+      />
+
+      <section className="grid gap-4 lg:grid-cols-[1.3fr_1fr_1fr]">
+        <div className="card bg-gradient-to-br from-brand-900 to-brand-700 text-white lg:row-span-2">
+          <div className="text-xs font-medium uppercase tracking-wide text-white/70">Ventas de hoy</div>
+          <div className="mt-3 text-5xl font-bold">{formatMoney(todayTotal)}</div>
+          <div className="mt-2 text-sm text-white/80">{d.today_count} tickets</div>
+          <div className="mt-6 rounded-xl bg-white/10 px-3 py-2 text-sm">
+            Ayer: <strong>{formatMoney(yesterdayTotal)}</strong>
+            {diff !== null && (
+              <span className={`ml-2 font-semibold ${diff >= 0 ? "text-emerald-300" : "text-amber-300"}`}>
+                {diff >= 0 ? "▲" : "▼"} {Math.abs(diff)}%
+              </span>
+            )}
+            <span className="block text-xs text-white/60">El día de hoy aún no terminó.</span>
           </div>
-        ))}
+          <Link href="/ventas?periodo=hoy" className="mt-4 inline-block text-sm text-white/80 underline hover:text-white">
+            Ver ventas y cierre de caja de hoy →
+          </Link>
+        </div>
+        <Stat label="Ventas del mes" icon={<Receipt size={18} />} value={formatMoney(monthTotal)} sub={`${d.month_count} tickets`} />
+        <Stat
+          label="Ganancia del mes"
+          icon={<TrendingUp size={18} />}
+          value={<span className="text-emerald-700">{formatMoney(profit)}</span>}
+          sub={monthTotal > 0 ? `Margen ${Math.round((profit / monthTotal) * 100)}% sobre ventas` : "Sin ventas"}
+        />
+        <Stat
+          label="Ticket promedio"
+          icon={<Coins size={18} />}
+          value={formatMoney(d.month_count ? monthTotal / d.month_count : 0)}
+          sub="este mes"
+        />
+        <Stat label="Inventario" icon={<Boxes size={18} />} value={formatMoney(d.inventory_value)} sub={`${d.product_count} productos · a costo`} />
+      </section>
+
+      <section className="card">
+        <div className="mb-3 flex items-baseline justify-between">
+          <h2 className="font-semibold">Ventas de los últimos 30 días</h2>
+          <span className="text-xs text-slate-500">Pasa el mouse por las barras</span>
+        </div>
+        <DailySalesChart data={daily} />
+      </section>
+
+      <div className="grid gap-6 lg:grid-cols-3">
+        <section className="card">
+          <h2 className="mb-4 font-semibold">Vendedores del mes</h2>
+          <RankingBars unit="money" rows={d.sellers.map((s) => ({ label: s.name, value: Number(s.total), sub: `${s.count} tickets` }))} />
+        </section>
+        <section className="card">
+          <h2 className="mb-4 font-semibold">Más vendidos del mes</h2>
+          <RankingBars unit="units" rows={d.top.map((p) => ({ label: p.name, value: p.qty }))} />
+        </section>
+        <section className="card">
+          <h2 className="mb-4 font-semibold">Medios de pago del mes</h2>
+          <PaymentMix
+            parts={(["EFECTIVO", "TARJETA", "TRANSFERENCIA"] as const).map((m) => {
+              const p = d.payments.find((x) => x.method === m);
+              return { label: PAYMENT_LABELS[m], total: Number(p?.total ?? 0), count: p?.count ?? 0 };
+            })}
+          />
+        </section>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="card">
-          <h2 className="mb-3 font-semibold">Stock bajo</h2>
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="flex items-center gap-2 font-semibold">
+              <AlertTriangle size={18} className="text-amber-500" /> Reponer stock
+            </h2>
+            <Link href="/productos?filtro=bajo" className="text-xs text-brand-600 hover:underline">Ver todos</Link>
+          </div>
           {d.low_stock.length === 0 ? (
-            <p className="text-sm text-slate-500">Todo el inventario está por encima del mínimo.</p>
+            <p className="text-sm text-slate-500">Todo el inventario está por encima del mínimo. 👍</p>
           ) : (
-            <table className="table">
-              <thead>
-                <tr><th>Producto</th><th className="text-right">Stock</th><th className="text-right">Mínimo</th></tr>
-              </thead>
-              <tbody>
-                {d.low_stock.map((p) => (
-                  <tr key={p.id}>
-                    <td><Link href={`/productos/${p.id}`} className="text-brand-700 hover:underline">{p.name}</Link></td>
-                    <td className={`text-right tabular-nums ${p.stock === 0 ? "font-semibold text-red-600" : "text-amber-600"}`}>{p.stock}</td>
-                    <td className="text-right tabular-nums text-slate-500">{p.minStock}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <ul className="divide-y divide-slate-100">
+              {d.low_stock.map((p) => (
+                <li key={p.id} className="flex items-center justify-between py-2 text-sm">
+                  <Link href={`/productos/${p.id}`} className="text-brand-700 hover:underline">{p.name}</Link>
+                  <span className={`badge ${p.stock === 0 ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-700"}`}>
+                    {p.stock === 0 ? "Agotado" : `${p.stock} de mín. ${p.minStock}`}
+                  </span>
+                </li>
+              ))}
+            </ul>
           )}
         </section>
 
         <section className="card">
-          <h2 className="mb-3 font-semibold">Últimas ventas</h2>
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="font-semibold">Últimas ventas</h2>
+            <Link href="/ventas" className="text-xs text-brand-600 hover:underline">Ver todas</Link>
+          </div>
           {d.recent.length === 0 ? (
             <p className="text-sm text-slate-500">Aún no hay ventas.</p>
           ) : (
-            <table className="table">
-              <thead>
-                <tr><th>#</th><th>Fecha</th><th>Vendedor</th><th className="text-right">Total</th></tr>
-              </thead>
-              <tbody>
-                {d.recent.map((s) => (
-                  <tr key={s.id}>
-                    <td>{s.id}</td>
-                    <td>{formatDate(new Date(s.createdAt))}</td>
-                    <td className="text-slate-600">{s.seller ?? "—"}</td>
-                    <td className="text-right tabular-nums">{formatMoney(s.total)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </section>
-
-        <section className="card lg:col-span-2">
-          <h2 className="mb-3 font-semibold">Más vendidos del mes</h2>
-          {d.top_month.length === 0 ? (
-            <p className="text-sm text-slate-500">Sin ventas este mes.</p>
-          ) : (
-            <ol className="grid gap-2 sm:grid-cols-5">
-              {d.top_month.map((p, i) => (
-                <li key={p.name} className="rounded-lg bg-slate-50 p-3">
-                  <div className="text-xs text-slate-500">#{i + 1}</div>
-                  <div className="text-sm font-medium leading-tight">{p.name}</div>
-                  <div className="mt-1 text-xs text-slate-500">{p.qty} unidades</div>
+            <ul className="divide-y divide-slate-100">
+              {d.recent.map((s) => (
+                <li key={s.id} className="flex items-center gap-3 py-2 text-sm">
+                  <span className="w-12 font-medium">#{s.id}</span>
+                  <span className="text-slate-500">{formatDate(new Date(s.createdAt))}</span>
+                  <span className="truncate text-slate-600">{s.seller ?? "—"}</span>
+                  <span className="ml-auto font-semibold tabular-nums">{formatMoney(s.total)}</span>
                 </li>
               ))}
-            </ol>
+            </ul>
           )}
         </section>
       </div>
-    </>
+    </div>
   );
 }
