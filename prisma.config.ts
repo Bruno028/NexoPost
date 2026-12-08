@@ -9,7 +9,7 @@ export default defineConfig({
   },
   datasource: {
     // Las migraciones necesitan una conexión directa (sin pooler).
-    // Neon/Supabase: pon la URL directa en DIRECT_URL y la del pooler en DATABASE_URL.
-    url: process.env.DIRECT_URL ?? process.env.DATABASE_URL,
+    // Neon (neon init) la escribe en DATABASE_URL_UNPOOLED; en Supabase usa DIRECT_URL.
+    url: process.env.DATABASE_URL_UNPOOLED ?? process.env.DIRECT_URL ?? process.env.DATABASE_URL,
   },
 });
