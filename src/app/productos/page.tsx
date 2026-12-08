@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { connection } from "next/server";
+import { requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { formatMoney } from "@/lib/format";
 import { ProductForm } from "@/components/ProductForm";
@@ -18,27 +18,30 @@ export default function ProductsPage({ searchParams }: PageProps<"/productos">) 
 }
 
 async function Products({ searchParams }: { searchParams: PageProps<"/productos">["searchParams"] }) {
-  await connection();
+  const user = await requireUser();
+  const isAdmin = user.role === "ADMIN";
   const { q } = await searchParams;
   const query = typeof q === "string" ? q.trim() : "";
 
   const [categories, products] = await Promise.all([
-    prisma.category.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    isAdmin ? prisma.category.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }) : [],
     prisma.product.findMany({
       where: query
         ? { OR: [{ name: { contains: query, mode: "insensitive" } }, { sku: { contains: query, mode: "insensitive" } }] }
         : undefined,
       orderBy: [{ active: "desc" }, { name: "asc" }],
-      include: { category: true },
+      include: { category: { select: { name: true } } },
     }),
   ]);
 
   return (
     <>
-      <details className="card" open={products.length === 0 && !query}>
-        <summary className="cursor-pointer font-semibold">+ Añadir producto</summary>
-        <div className="mt-4"><ProductForm categories={categories} /></div>
-      </details>
+      {isAdmin && (
+        <details className="card" open={products.length === 0 && !query}>
+          <summary className="cursor-pointer font-semibold">+ Añadir producto</summary>
+          <div className="mt-4"><ProductForm categories={categories} /></div>
+        </details>
+      )}
 
       <div className="card p-0">
         <form className="flex gap-2 border-b border-slate-100 p-4">
@@ -54,7 +57,13 @@ async function Products({ searchParams }: { searchParams: PageProps<"/productos"
               {products.map((p) => (
                 <tr key={p.id} className={p.active ? "" : "opacity-50"}>
                   <td className="font-mono text-xs">{p.sku}</td>
-                  <td><Link href={`/productos/${p.id}`} className="font-medium text-brand-700 hover:underline">{p.name}</Link></td>
+                  <td>
+                    {isAdmin ? (
+                      <Link href={`/productos/${p.id}`} className="font-medium text-brand-700 hover:underline">{p.name}</Link>
+                    ) : (
+                      <span className="font-medium">{p.name}</span>
+                    )}
+                  </td>
                   <td className="text-slate-600">{p.category?.name ?? "—"}</td>
                   <td className="text-right tabular-nums">{formatMoney(p.price)}</td>
                   <td className={`text-right tabular-nums ${p.stock <= p.minStock ? "font-semibold text-amber-600" : ""}`}>{p.stock}</td>

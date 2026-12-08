@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { connection } from "next/server";
+import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { deleteCategory } from "@/lib/actions";
 import { CategoryForm } from "@/components/CategoryForm";
@@ -9,8 +9,8 @@ export default function CategoriesPage() {
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-bold">Categorías</h1>
-      <div className="card"><CategoryForm /></div>
       <Suspense fallback={<Loading />}>
+        <div className="card mb-6"><CategoryForm /></div>
         <CategoryList />
       </Suspense>
     </div>
@@ -18,7 +18,7 @@ export default function CategoriesPage() {
 }
 
 async function CategoryList() {
-  await connection();
+  await requireAdmin();
   const categories = await prisma.category.findMany({
     orderBy: { name: "asc" },
     include: { _count: { select: { products: true } } },

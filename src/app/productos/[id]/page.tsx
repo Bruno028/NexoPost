@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { connection } from "next/server";
+import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { toggleProductActive } from "@/lib/actions";
 import { formatDate, formatMoney } from "@/lib/format";
@@ -28,7 +28,7 @@ export default function ProductPage({ params }: PageProps<"/productos/[id]">) {
 }
 
 async function ProductDetail({ params }: { params: PageProps<"/productos/[id]">["params"] }) {
-  await connection();
+  await requireAdmin();
   const id = Number((await params).id);
   if (!Number.isInteger(id)) notFound();
 

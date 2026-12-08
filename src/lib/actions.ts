@@ -1,24 +1,15 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { actionUser, AuthError } from "@/lib/auth";
+import { hashPassword, verifyPassword } from "@/lib/password";
+import { createSession, destroySession } from "@/lib/session";
 import type { PaymentMethod } from "@/generated/prisma/enums";
 
 export type FormState = { error?: string; ok?: string };
-
-const productSchema = z.object({
-  sku: z.string().trim().min(1, "El código (SKU) es obligatorio"),
-  name: z.string().trim().min(1, "El nombre es obligatorio"),
-  price: z.coerce.number().min(0, "El precio no puede ser negativo"),
-  cost: z.coerce.number().min(0, "El coste no puede ser negativo"),
-  stock: z.coerce.number().int().min(0, "El stock no puede ser negativo"),
-  minStock: z.coerce.number().int().min(0),
-  categoryId: z
-    .string()
-    .optional()
-    .transform((v) => (v ? Number(v) : null)),
-});
 
 function refreshAll() {
   revalidatePath("/", "layout");
@@ -28,44 +19,94 @@ function isUniqueError(e: unknown) {
   return typeof e === "object" && e !== null && "code" in e && e.code === "P2002";
 }
 
-export async function createProduct(_: FormState, formData: FormData): Promise<FormState> {
-  const parsed = productSchema.safeParse(Object.fromEntries(formData));
-  if (!parsed.success) return { error: parsed.error.issues[0].message };
-  const data = parsed.data;
+// Convierte los errores de permisos en un mensaje para el formulario.
+async function guarded(fn: () => Promise<FormState>): Promise<FormState> {
   try {
-    await prisma.$transaction(async (tx) => {
-      const product = await tx.product.create({ data });
-      if (data.stock > 0) {
-        await tx.stockMovement.create({
-          data: { productId: product.id, type: "ENTRADA", quantity: data.stock, note: "Stock inicial" },
-        });
-      }
-    });
+    return await fn();
   } catch (e) {
-    if (isUniqueError(e)) return { error: "Ya existe un producto con ese SKU" };
+    if (e instanceof AuthError) return { error: e.message };
     throw e;
   }
-  refreshAll();
-  return { ok: `Producto "${data.name}" creado` };
+}
+
+/* ---------- Sesión ---------- */
+
+export async function login(_: FormState, formData: FormData): Promise<FormState> {
+  const username = String(formData.get("username") ?? "").trim().toLowerCase();
+  const password = String(formData.get("password") ?? "");
+  if (!username || !password) return { error: "Escribe tu usuario y contraseña" };
+
+  const user = await prisma.user.findUnique({ where: { username } });
+  const valid = user?.active && (await verifyPassword(password, user.passwordHash));
+  if (!user || !valid) return { error: "Usuario o contraseña incorrectos" };
+
+  await createSession({ id: user.id, name: user.name, username: user.username, role: user.role });
+  redirect(user.role === "ADMIN" ? "/" : "/ventas/nueva");
+}
+
+export async function logout() {
+  await destroySession();
+  redirect("/login");
+}
+
+/* ---------- Productos (solo dueño) ---------- */
+
+const productSchema = z.object({
+  sku: z.string().trim().min(1, "El código (SKU) es obligatorio"),
+  name: z.string().trim().min(1, "El nombre es obligatorio"),
+  price: z.coerce.number().min(0, "El precio no puede ser negativo"),
+  cost: z.coerce.number().min(0, "El costo no puede ser negativo"),
+  stock: z.coerce.number().int().min(0, "El stock no puede ser negativo"),
+  minStock: z.coerce.number().int().min(0),
+  categoryId: z
+    .string()
+    .optional()
+    .transform((v) => (v ? Number(v) : null)),
+});
+
+export async function createProduct(_: FormState, formData: FormData): Promise<FormState> {
+  return guarded(async () => {
+    await actionUser("ADMIN");
+    const parsed = productSchema.safeParse(Object.fromEntries(formData));
+    if (!parsed.success) return { error: parsed.error.issues[0].message };
+    const data = parsed.data;
+    try {
+      await prisma.product.create({
+        data: {
+          ...data,
+          movements:
+            data.stock > 0 ? { create: { type: "ENTRADA", quantity: data.stock, note: "Stock inicial" } } : undefined,
+        },
+      });
+    } catch (e) {
+      if (isUniqueError(e)) return { error: "Ya existe un producto con ese SKU" };
+      throw e;
+    }
+    refreshAll();
+    return { ok: `Producto "${data.name}" creado` };
+  });
 }
 
 export async function updateProduct(id: number, _: FormState, formData: FormData): Promise<FormState> {
-  // El stock no se edita aquí: se cambia con movimientos para dejar historial.
-  const parsed = productSchema.omit({ stock: true }).safeParse(Object.fromEntries(formData));
-  if (!parsed.success) return { error: parsed.error.issues[0].message };
-  try {
-    await prisma.product.update({ where: { id }, data: parsed.data });
-  } catch (e) {
-    if (isUniqueError(e)) return { error: "Ya existe un producto con ese SKU" };
-    throw e;
-  }
-  refreshAll();
-  return { ok: "Cambios guardados" };
+  return guarded(async () => {
+    await actionUser("ADMIN");
+    // El stock no se edita aquí: se cambia con movimientos para dejar historial.
+    const parsed = productSchema.omit({ stock: true }).safeParse(Object.fromEntries(formData));
+    if (!parsed.success) return { error: parsed.error.issues[0].message };
+    try {
+      await prisma.product.update({ where: { id }, data: parsed.data });
+    } catch (e) {
+      if (isUniqueError(e)) return { error: "Ya existe un producto con ese SKU" };
+      throw e;
+    }
+    refreshAll();
+    return { ok: "Cambios guardados" };
+  });
 }
 
 export async function toggleProductActive(id: number) {
-  const product = await prisma.product.findUniqueOrThrow({ where: { id } });
-  await prisma.product.update({ where: { id }, data: { active: !product.active } });
+  await actionUser("ADMIN");
+  await prisma.$executeRaw`UPDATE "Product" SET active = NOT active, "updatedAt" = now() WHERE id = ${id}`;
   refreshAll();
 }
 
@@ -76,51 +117,63 @@ const movementSchema = z.object({
 });
 
 export async function addStockMovement(productId: number, _: FormState, formData: FormData): Promise<FormState> {
-  const parsed = movementSchema.safeParse(Object.fromEntries(formData));
-  if (!parsed.success) return { error: parsed.error.issues[0].message };
-  const { type, quantity, note } = parsed.data;
+  return guarded(async () => {
+    await actionUser("ADMIN");
+    const parsed = movementSchema.safeParse(Object.fromEntries(formData));
+    if (!parsed.success) return { error: parsed.error.issues[0].message };
+    const { type, quantity, note } = parsed.data;
+    if (type !== "AJUSTE" && quantity <= 0) return { error: "La cantidad debe ser mayor que 0" };
+    if (type === "AJUSTE" && quantity < 0) return { error: "El stock contado no puede ser negativo" };
 
-  const result = await prisma.$transaction(async (tx) => {
-    const product = await tx.product.findUniqueOrThrow({ where: { id: productId } });
-    let newStock: number;
-    if (type === "ENTRADA") {
-      if (quantity <= 0) return { error: "La cantidad debe ser mayor que 0" };
-      newStock = product.stock + quantity;
-    } else if (type === "SALIDA") {
-      if (quantity <= 0) return { error: "La cantidad debe ser mayor que 0" };
-      if (quantity > product.stock) return { error: `Solo hay ${product.stock} unidades` };
-      newStock = product.stock - quantity;
-    } else {
-      if (quantity < 0) return { error: "El stock contado no puede ser negativo" };
-      newStock = quantity; // AJUSTE: se indica el stock real contado
-    }
-    await tx.product.update({ where: { id: productId }, data: { stock: newStock } });
-    await tx.stockMovement.create({
-      data: { productId, type, quantity: newStock - product.stock, note: note || null },
-    });
-    return { ok: `Stock actualizado: ${newStock} unidades` };
+    // Una sola sentencia: calcula el nuevo stock, lo guarda y registra el movimiento.
+    const rows = await prisma.$queryRaw<{ stock: number }[]>`
+      WITH cur AS (SELECT id, stock FROM "Product" WHERE id = ${productId} FOR UPDATE),
+      nxt AS (
+        SELECT id, stock AS old_stock,
+          CASE ${type}::text WHEN 'ENTRADA' THEN stock + ${quantity}::int WHEN 'SALIDA' THEN stock - ${quantity}::int ELSE ${quantity}::int END AS new_stock
+        FROM cur
+      ),
+      upd AS (
+        UPDATE "Product" p SET stock = nxt.new_stock, "updatedAt" = now()
+        FROM nxt WHERE p.id = nxt.id AND nxt.new_stock >= 0
+        RETURNING p.id, nxt.old_stock, nxt.new_stock
+      ),
+      mov AS (
+        INSERT INTO "StockMovement" ("productId", type, quantity, note)
+        SELECT id, ${type}::text::"MovementType", new_stock - old_stock, ${note || null}::text FROM upd
+      )
+      SELECT new_stock AS stock FROM upd`;
+    if (rows.length === 0) return { error: "No hay stock suficiente para esa salida" };
+    refreshAll();
+    return { ok: `Stock actualizado: ${rows[0].stock} unidades` };
   });
-  refreshAll();
-  return result;
 }
 
+/* ---------- Categorías (solo dueño) ---------- */
+
 export async function createCategory(_: FormState, formData: FormData): Promise<FormState> {
-  const name = String(formData.get("name") ?? "").trim();
-  if (!name) return { error: "El nombre es obligatorio" };
-  try {
-    await prisma.category.create({ data: { name } });
-  } catch (e) {
-    if (isUniqueError(e)) return { error: "Esa categoría ya existe" };
-    throw e;
-  }
-  refreshAll();
-  return { ok: `Categoría "${name}" creada` };
+  return guarded(async () => {
+    await actionUser("ADMIN");
+    const name = String(formData.get("name") ?? "").trim();
+    if (!name) return { error: "El nombre es obligatorio" };
+    try {
+      await prisma.category.create({ data: { name } });
+    } catch (e) {
+      if (isUniqueError(e)) return { error: "Esa categoría ya existe" };
+      throw e;
+    }
+    refreshAll();
+    return { ok: `Categoría "${name}" creada` };
+  });
 }
 
 export async function deleteCategory(id: number) {
+  await actionUser("ADMIN");
   await prisma.category.delete({ where: { id } });
   refreshAll();
 }
+
+/* ---------- Ventas (dueño y empleados) ---------- */
 
 const saleSchema = z.object({
   paymentMethod: z.enum(["EFECTIVO", "TARJETA", "TRANSFERENCIA"]),
@@ -133,49 +186,110 @@ export async function createSale(input: {
   paymentMethod: PaymentMethod;
   items: { productId: number; quantity: number }[];
 }): Promise<{ error?: string; saleId?: number }> {
+  let user;
+  try {
+    user = await actionUser();
+  } catch (e) {
+    if (e instanceof AuthError) return { error: e.message };
+    throw e;
+  }
   const parsed = saleSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0].message };
 
-  let saleId: number;
+  // Agrupa líneas repetidas del mismo producto.
+  const qty = new Map<number, number>();
+  for (const i of parsed.data.items) qty.set(i.productId, (qty.get(i.productId) ?? 0) + i.quantity);
+  const ids = [...qty.keys()];
+  const quantities = ids.map((id) => qty.get(id)!);
+
+  // Toda la venta en UNA sentencia SQL (un solo viaje a la base de datos) y atómica:
+  // si algún producto no tiene stock, la sentencia falla a propósito y no se guarda nada.
   try {
-    saleId = await prisma.$transaction(async (tx) => {
-      let total = 0;
-      const lines = [];
-      for (const item of parsed.data.items) {
-        // Descuento condicional: solo resta si hay stock suficiente (evita ventas simultáneas sin stock).
-        const updated = await tx.product.updateMany({
-          where: { id: item.productId, active: true, stock: { gte: item.quantity } },
-          data: { stock: { decrement: item.quantity } },
-        });
-        const product = await tx.product.findUniqueOrThrow({ where: { id: item.productId } });
-        if (updated.count === 0) {
-          throw new Error(`Stock insuficiente de "${product.name}" (quedan ${product.stock})`);
-        }
-        const unitPrice = Number(product.price);
-        const subtotal = Math.round(unitPrice * item.quantity * 100) / 100;
-        total += subtotal;
-        lines.push({ productId: product.id, quantity: item.quantity, unitPrice, subtotal });
-      }
-      const sale = await tx.sale.create({
-        data: {
-          total: Math.round(total * 100) / 100,
-          paymentMethod: parsed.data.paymentMethod,
-          items: { create: lines },
-        },
-      });
-      await tx.stockMovement.createMany({
-        data: lines.map((l) => ({
-          productId: l.productId,
-          type: "VENTA" as const,
-          quantity: -l.quantity,
-          note: `Venta #${sale.id}`,
-        })),
-      });
-      return sale.id;
-    });
+    const [row] = await prisma.$queryRaw<{ sale_id: number }[]>`
+      WITH input AS (
+        SELECT * FROM unnest(${ids}::int[], ${quantities}::int[]) AS t(product_id, qty)
+      ),
+      upd AS (
+        UPDATE "Product" p SET stock = p.stock - i.qty, "updatedAt" = now()
+        FROM input i
+        WHERE p.id = i.product_id AND p.active AND p.stock >= i.qty
+        RETURNING p.id, p.price, i.qty
+      ),
+      sale AS (
+        INSERT INTO "Sale" (total, "paymentMethod", "userId")
+        SELECT COALESCE(SUM(price * qty), 0), ${parsed.data.paymentMethod}::text::"PaymentMethod", ${user.id}::int FROM upd
+        RETURNING id
+      ),
+      items AS (
+        INSERT INTO "SaleItem" ("saleId", "productId", quantity, "unitPrice", subtotal)
+        SELECT sale.id, upd.id, upd.qty, upd.price, upd.price * upd.qty FROM sale, upd
+      ),
+      mov AS (
+        INSERT INTO "StockMovement" ("productId", type, quantity, note)
+        SELECT upd.id, 'VENTA', -upd.qty, 'Venta #' || sale.id FROM sale, upd
+      )
+      SELECT CASE
+        WHEN (SELECT count(*) FROM upd) = ${ids.length}::int THEN (SELECT id FROM sale)
+        ELSE ('NEXOPOST_SIN_STOCK' || (SELECT count(*) FROM upd))::int
+      END AS sale_id`;
+    refreshAll();
+    return { saleId: Number(row.sale_id) };
   } catch (e) {
-    return { error: e instanceof Error ? e.message : "No se pudo registrar la venta" };
+    if (!String(e).includes("NEXOPOST_SIN_STOCK")) throw e;
+    // Solo en caso de error: averigua qué producto no alcanza para dar un mensaje claro.
+    const products = await prisma.product.findMany({ where: { id: { in: ids } } });
+    const missing = products.find((p) => !p.active || p.stock < qty.get(p.id)!);
+    return {
+      error: missing
+        ? `Stock insuficiente de "${missing.name}" (quedan ${missing.stock})`
+        : "Algún producto ya no está disponible",
+    };
   }
+}
+
+/* ---------- Usuarios (solo dueño) ---------- */
+
+const userSchema = z.object({
+  name: z.string().trim().min(1, "El nombre es obligatorio"),
+  username: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9._-]{3,30}$/, "Usuario: 3 a 30 letras, números, punto o guion, sin espacios"),
+  password: z.string().min(6, "La contraseña debe tener al menos 6 caracteres"),
+  role: z.enum(["ADMIN", "EMPLEADO"]),
+});
+
+export async function createUser(_: FormState, formData: FormData): Promise<FormState> {
+  return guarded(async () => {
+    await actionUser("ADMIN");
+    const parsed = userSchema.safeParse(Object.fromEntries(formData));
+    if (!parsed.success) return { error: parsed.error.issues[0].message };
+    const { password, ...data } = parsed.data;
+    try {
+      await prisma.user.create({ data: { ...data, passwordHash: await hashPassword(password) } });
+    } catch (e) {
+      if (isUniqueError(e)) return { error: "Ese nombre de usuario ya existe" };
+      throw e;
+    }
+    refreshAll();
+    return { ok: `Usuario "${data.username}" creado` };
+  });
+}
+
+export async function toggleUserActive(id: number) {
+  const me = await actionUser("ADMIN");
+  if (me.id === id) throw new AuthError("No puedes desactivarte a ti mismo.");
+  await prisma.$executeRaw`UPDATE "User" SET active = NOT active WHERE id = ${id}`;
   refreshAll();
-  return { saleId };
+}
+
+export async function resetPassword(id: number, _: FormState, formData: FormData): Promise<FormState> {
+  return guarded(async () => {
+    await actionUser("ADMIN");
+    const password = String(formData.get("password") ?? "");
+    if (password.length < 6) return { error: "Mínimo 6 caracteres" };
+    await prisma.user.update({ where: { id }, data: { passwordHash: await hashPassword(password) } });
+    return { ok: "Contraseña cambiada" };
+  });
 }

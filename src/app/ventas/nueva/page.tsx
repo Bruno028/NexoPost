@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { connection } from "next/server";
+import { requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { PosTerminal } from "@/components/PosTerminal";
 import { Loading } from "@/components/Loading";
@@ -16,11 +16,11 @@ export default function NewSalePage() {
 }
 
 async function Terminal() {
-  await connection();
+  await requireUser();
   const products = await prisma.product.findMany({
     where: { active: true },
     orderBy: { name: "asc" },
-    include: { category: true },
+    select: { id: true, sku: true, name: true, price: true, stock: true, category: { select: { name: true } } },
   });
   return (
     <PosTerminal

@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { connection } from "next/server";
+import { requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { formatDate, formatMoney } from "@/lib/format";
 import { Loading } from "@/components/Loading";
@@ -20,11 +20,15 @@ export default function SalesPage() {
 }
 
 async function SalesList() {
-  await connection();
+  const user = await requireUser();
   const sales = await prisma.sale.findMany({
+    where: user.role === "ADMIN" ? undefined : { userId: user.id },
     orderBy: { createdAt: "desc" },
     take: 100,
-    include: { items: { include: { product: { select: { name: true } } } } },
+    include: {
+      user: { select: { name: true } },
+      items: { include: { product: { select: { name: true } } } },
+    },
   });
 
   if (sales.length === 0) return <div className="card text-sm text-slate-500">Aún no hay ventas registradas.</div>;
@@ -38,6 +42,7 @@ async function SalesList() {
             <span className="text-sm text-slate-600">{formatDate(s.createdAt)}</span>
             <span className="badge bg-slate-100 text-slate-700">{s.paymentMethod.toLowerCase()}</span>
             <span className="text-sm text-slate-500">{s.items.length} líneas</span>
+            {s.user && <span className="text-sm text-slate-500">· {s.user.name}</span>}
             <span className="ml-auto font-semibold tabular-nums">{formatMoney(s.total)}</span>
           </summary>
           <table className="table border-t border-slate-100">

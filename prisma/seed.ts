@@ -1,8 +1,30 @@
 import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { randomBytes, scryptSync } from "node:crypto";
 import { PrismaClient } from "../src/generated/prisma/client";
 
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
+
+// Mismo formato que src/lib/password.ts
+function hashPassword(pw: string) {
+  const salt = randomBytes(16);
+  return `scrypt$${salt.toString("base64")}$${scryptSync(pw, salt, 64).toString("base64")}`;
+}
+
+async function seedUsers() {
+  if ((await prisma.user.count()) > 0) return;
+  const users = [
+    { name: "Bruno (Dueño)", username: "bruno", role: "ADMIN" as const },
+    { name: "María González", username: "maria", role: "EMPLEADO" as const },
+    { name: "Carlos Benítez", username: "carlos", role: "EMPLEADO" as const },
+  ];
+  console.log("Usuarios creados (guarda estas contraseñas):");
+  for (const u of users) {
+    const password = randomBytes(6).toString("base64url");
+    await prisma.user.create({ data: { ...u, passwordHash: hashPassword(password) } });
+    console.log(`  ${u.role === "ADMIN" ? "Dueño" : "Empleado"} -> usuario: ${u.username}  contraseña: ${password}`);
+  }
+}
 
 // Precios en guaraníes (PYG).
 const data: Record<string, [string, string, number, number, number, number][]> = {
@@ -27,6 +49,7 @@ const data: Record<string, [string, string, number, number, number, number][]> =
 };
 
 async function main() {
+  await seedUsers();
   if ((await prisma.product.count()) > 0) {
     console.log("La base de datos ya tiene productos; no se cargan datos de ejemplo.");
     return;
